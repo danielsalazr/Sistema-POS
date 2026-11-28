@@ -1,10 +1,10 @@
 ---
 feature: 004-configuracion-de-productos-armables
 fase: design
-estado: en-revision     # borrador | en-revision | aprobado
+estado: aprobado        # borrador | en-revision | aprobado
 spec: ./spec.md         # debe estar aprobada
 creado: 2026-11-28
-aprobado:
+aprobado: 2026-11-28
 ---
 
 # Design: Configuración de productos armables (menú y ensambles)
@@ -531,3 +531,4 @@ Rutas detrás del middleware de autenticación. Cualquier usuario puede configur
 | Fecha | Cambio |
 |---|---|
 | 2026-11-28 | Borrador inicial |
+| 2026-11-28 | Design aprobado por el usuario |
