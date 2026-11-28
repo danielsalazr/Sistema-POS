@@ -30,6 +30,7 @@ function applyPendingRestore() {
 export const db = new Database(dbPath);
 db.pragma('foreign_keys = ON');
 db.exec(fs.readFileSync(schemaPath, 'utf8'));
+// Feature 004 (menu): sus 9 tablas son nuevas y se crean en schema.sql con IF NOT EXISTS; no requieren ALTER aqui.
 
 db.prepare('INSERT OR IGNORE INTO companias (idCompania, nombre, activa) VALUES (1, ?, 1)').run('Dela Crepes');
 
