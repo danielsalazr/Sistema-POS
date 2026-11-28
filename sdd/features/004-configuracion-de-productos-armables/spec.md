@@ -1,9 +1,9 @@
 ---
 feature: 004-configuracion-de-productos-armables
 fase: spec
-estado: en-revision     # borrador | en-revision | aprobado
+estado: aprobado        # borrador | en-revision | aprobado
 creado: 2026-11-28
-aprobado:               # fecha en que el usuario aprobó
+aprobado: 2026-11-28    # fecha en que el usuario aprobó
 ---
 
 # Spec: Configuración de productos armables (menú y ensambles)
@@ -59,10 +59,10 @@ Que el administrador pueda describir en el sistema, sin ayuda técnica y en poco
 | ID | Requisito | Prioridad |
 |---|---|---|
 | RF-01 | **Categorías de menú**: crear, renombrar, ordenar, desactivar y eliminar (si no tienen productos). Cada categoría tiene un color o ícono para reconocerla en la pantalla táctil. | Debe |
-| RF-02 | **Productos del menú**: crear un producto del menú dentro de una categoría, con nombre, orden de aparición, descripción corta opcional y estado activo. Se le asocian uno o más **tamaños o variantes**, cada uno con su nombre corto ("16 oz") y su precio. | Debe (ver P-01) |
-| RF-03 | **Catálogo de opciones** por compañía: cada opción tiene nombre, tipo (ingrediente, topping, salsa, adición), clasificación **dulce o salada**, precio adicional (cero si no se cobra) y estado activo. Una opción se crea una vez y se reutiliza en muchos productos. | Debe |
+| RF-02 | **Productos del menú**: crear un producto del menú dentro de una categoría, con nombre, orden de aparición, descripción corta opcional y estado activo. Se le asocian uno o más **tamaños o variantes**, cada uno con su nombre corto ("16 oz"). Es **un solo producto con variaciones** para el vendedor; por dentro, cada tamaño se enlaza con el producto que ya existe en Productos ("Fresas con crema 16oz"), del que toma su precio, existencia y línea (P-01). | Debe |
+| RF-03 | **Catálogo de opciones** por compañía: cada opción tiene nombre, tipo (ingrediente, topping, salsa, adición), clasificación **dulce o salada** y estado activo. Las opciones incluidas (ingredientes, toppings, salsas) no tienen precio. **Toda adición se cobra aparte con su propio precio** y se enlaza con su producto en la línea de producto **Adiciones**, de donde toma el precio (P-02, P-04). Una opción se crea una vez y se reutiliza en muchos productos. | Debe |
 | RF-04 | **Grupos de opciones**: agrupar opciones con un nombre ("Toppings premium") para asignarlas en bloque a los productos. | Debe |
-| RF-05 | **Reglas por producto y tamaño**: para cada grupo asignado a un producto se define cuántas opciones se **incluyen** sin costo, el **mínimo** obligatorio y el **máximo** permitido, y si se puede repetir la misma opción. Estas cantidades pueden variar por tamaño (24 oz → 2 salsas). | Debe (ver P-02) |
+| RF-05 | **Reglas por producto y tamaño**: para cada grupo asignado a un producto se define cuántas opciones se **incluyen** sin costo, el **mínimo** obligatorio y el **máximo** permitido, y si se puede repetir la misma opción. Estas cantidades pueden variar por tamaño (24 oz → 2 salsas). Lo que el cliente pida por encima de lo incluido se agrega como **adición** con su precio (P-02). | Debe |
 | RF-06 | **Receta base**: indicar los ingredientes que el producto trae por defecto y, para cada uno, si el cliente lo puede quitar. Quitar un ingrediente no cambia el precio. | Debe |
 | RF-07 | **Adiciones permitidas**: indicar qué grupos de adiciones admite cada producto (por ejemplo, solo dulces, solo saladas, ambas o ninguna). Cada adición elegida suma su precio. | Debe |
 | RF-08 | **Agotado temporal**: marcar o desmarcar rápidamente una opción o un tamaño como agotado; mientras lo esté no se ofrece en la toma de pedido, sin perder la configuración. | Debe |
@@ -108,22 +108,25 @@ Que el administrador pueda describir en el sistema, sin ayuda técnica y en poco
 - [x] Cambia o agrega información guardada: categorías de menú, productos del menú con tamaños, catálogo de opciones, grupos, reglas y recetas.
 - [ ] Afecta dinero, caja, inventario o reportes: no en esta feature (lo afecta la 001 al vender).
 - [x] Afecta pantallas existentes: solo agrega una entrada al menú de navegación para la nueva configuración.
-- [x] Requiere migrar o completar datos existentes: hay que cargar el menú real (categorías, tamaños, opciones). Se hace a mano desde las pantallas o con una carga inicial (P-06).
+- [x] Afecta reportes indirectamente: al vender (feature 001), cada adición cuenta como venta de su producto en la línea Adiciones, así que en ventas por línea aparece una fila por cada adición vendida (P-04).
+- [x] Requiere migrar o completar datos existentes: hay que cargar el menú real (categorías, tamaños, opciones). Se hace con una carga inicial a partir de la lista del usuario (P-06); incluye crear como productos de la línea Adiciones las adiciones que aún no existan.
 
 ## 10. Preguntas abiertas
 
 | # | Pregunta | Respuesta | Estado |
 |---|---|---|---|
-| P-01 | **Tamaños y productos actuales**: hoy cada tamaño, ¿es ya un producto separado en Productos (p. ej. "Fresas con crema 16 oz")? Propuesta: cada tamaño **es** un producto existente, para que siga descontando su existencia, conservando su precio y contando en su línea y en los reportes igual que hoy. Si no existen, se crean como productos. | | abierta |
-| P-02 | **Más opciones de las incluidas**: si un vaso de 16 oz incluye 1 salsa y el cliente pide 2, ¿se cobra la segunda (al precio de esa salsa o de "Salsa adicional") o simplemente no se permite y debe pedirse como adición? | | abierta |
-| P-03 | **Toppings estándar y premium**: ¿un cliente puede cambiar un premium por un estándar (o al revés)? Propuesta: no; cada grupo tiene su propia cantidad. | | abierta |
-| P-04 | **Adiciones en reportes por línea**: hoy "Topping adicional" y "Salsa adicional" son productos con línea propia. Propuesta: cada adición con precio se asocia a un producto existente, para que su dinero cuente en los reportes de ventas y de ventas por línea como hoy. ¿O el valor de la adición debe sumarse a la línea del producto principal? | | abierta |
-| P-05 | ¿Las tarjetas del menú llevan foto del producto, o bastan color, ícono y nombre? Las fotos implican subir y guardar imágenes. | | abierta |
-| P-06 | ¿Prefieres cargar el menú inicial a mano desde las pantallas o que preparemos una carga inicial con la lista de productos, tamaños, toppings, salsas y adiciones que nos pases? | | abierta |
-| P-07 | ¿Cualquier usuario puede configurar el menú y marcar agotados? Hoy los permisos no se aplican; restringirlo implicaría empezar a aplicarlos. | | abierta |
+| P-01 | **Tamaños y productos actuales**: hoy cada tamaño, ¿es ya un producto separado en Productos (p. ej. "Fresas con crema 16 oz")? Propuesta: cada tamaño **es** un producto existente, para que siga descontando su existencia, conservando su precio y contando en su línea y en los reportes igual que hoy. Si no existen, se crean como productos. | Es el mismo producto con variaciones de tamaño. Como hoy cada tamaño ya existe como producto ("Fresas con crema 12 oz", "16oz", "24 Oz", "7onzas"), cada variante se enlaza con ese producto para conservar precio, existencia y reportes (2026-11-28). RF-02. | resuelta |
+| P-02 | **Más opciones de las incluidas**: si un vaso de 16 oz incluye 1 salsa y el cliente pide 2, ¿se cobra la segunda (al precio de esa salsa o de "Salsa adicional") o simplemente no se permite y debe pedirse como adición? | Toda adición se cobra aparte con su propio precio: lo que exceda lo incluido se pide como adición ("Topping adicional", "Salsa adicional" o la adición específica) (2026-11-28). RF-03, RF-05. | resuelta |
+| P-03 | **Toppings estándar y premium**: ¿un cliente puede cambiar un premium por un estándar (o al revés)? Propuesta: no; cada grupo tiene su propia cantidad. | No: toppings estándar, toppings premium y salsas son grupos separados, cada uno con su cantidad (2026-11-28). | resuelta |
+| P-04 | **Adiciones en reportes por línea**: hoy "Topping adicional" y "Salsa adicional" son productos con línea propia. Propuesta: cada adición con precio se asocia a un producto existente, para que su dinero cuente en los reportes de ventas y de ventas por línea como hoy. ¿O el valor de la adición debe sumarse a la línea del producto principal? | Cada adición es un producto de la línea **Adiciones** (toppings, salsas y adiciones saladas, cada uno con su precio). En ventas por línea, Adiciones muestra una fila por cada adición vendida; el valor **no** se suma a la línea del producto principal (2026-11-28). | resuelta |
+| P-05 | ¿Las tarjetas del menú llevan foto del producto, o bastan color, ícono y nombre? Las fotos implican subir y guardar imágenes. | Color, ícono y nombre; sin fotos en esta feature (2026-11-28). | resuelta |
+| P-06 | ¿Prefieres cargar el menú inicial a mano desde las pantallas o que preparemos una carga inicial con la lista de productos, tamaños, toppings, salsas y adiciones que nos pases? | Carga inicial con un script a partir de la lista que entregue el usuario; las pantallas sirven para mantenerlo después (2026-11-28). | resuelta |
+| P-07 | ¿Cualquier usuario puede configurar el menú y marcar agotados? Hoy los permisos no se aplican; restringirlo implicaría empezar a aplicarlos. | Cualquier usuario, igual que hoy; restringir permisos sería otra feature (2026-11-28). | resuelta |
 
 ## Historial
 
 | Fecha | Cambio |
 |---|---|
 | 2026-11-28 | Borrador inicial, separado de la 001 a partir de la descripción del usuario: categorías de menú, tamaños, opciones dulces/saladas, grupos con cantidades por tamaño, receta base, adiciones y base para el inventario futuro. |
+| 2026-11-28 | P-01 a P-04 resueltas: producto con variantes de tamaño enlazadas a los productos existentes; grupos estándar/premium/salsas separados; toda adición se cobra aparte y es un producto de la línea Adiciones, con una fila por adición en ventas por línea. |
+| 2026-11-28 | P-05 a P-07 resueltas: sin fotos, carga inicial con la lista del usuario, sin restricción de permisos. |

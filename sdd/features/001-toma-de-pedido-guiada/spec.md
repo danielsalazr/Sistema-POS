@@ -1,9 +1,9 @@
 ---
 feature: 001-toma-de-pedido-guiada
 fase: spec
-estado: en-revision     # borrador | en-revision | aprobado
+estado: aprobado        # borrador | en-revision | aprobado
 creado: 2026-11-22
-aprobado:               # fecha en que el usuario aprobó
+aprobado: 2026-11-28    # fecha en que el usuario aprobó
 depende_de: 004-configuracion-de-productos-armables
 ---
 
@@ -53,8 +53,8 @@ Que el vendedor registre un pedido completo y bien detallado en pocos toques, co
 | RF-06 | El **precio del producto se actualiza en vivo** mientras se arma (tamaño + adiciones + opciones con costo), y se puede indicar la **cantidad** de unidades iguales antes de agregarlo. | Debe |
 | RF-07 | Se puede **volver** a cualquier paso anterior del producto sin perder lo elegido; si cambiar el tamaño invalida alguna elección, el sistema lo indica en vez de borrarla en silencio. | Debe |
 | RF-08 | **Pedido en curso siempre visible** (panel lateral en tablet horizontal y computador, barra inferior con total en celular). Desde él se puede editar, duplicar o quitar cada producto, y agregar más. | Debe |
-| RF-09 | **Resumen y cobro**: antes de registrar se ve el pedido completo con el detalle de cada producto y el total. El cobro funciona como hoy: cliente (Mostrador por defecto), medios de pago múltiples o ningún pago, y el estado de pago se calcula igual. | Debe (ver P-09) |
-| RF-10 | La venta registrada guarda, por producto, el **tamaño, las opciones elegidas, los ingredientes quitados y las adiciones con su precio en ese momento**. Se ve en el detalle de la venta, en la pantalla de Ventas actual y en la pantalla de pedidos de cocina, de forma legible ("24 oz · Salsas: mora, arequipe · Sin cebolla · + Nutella"). | Debe |
+| RF-09 | **Resumen y cobro**: antes de registrar se ve el pedido completo con el detalle de cada producto y el total. El cobro funciona como hoy: cliente (Mostrador por defecto), medios de pago múltiples o ningún pago, y el estado de pago se calcula igual. Se puede escribir un **nombre de llamado** opcional, que se muestra en cocina junto al número de pedido. | Debe |
+| RF-10 | La venta registrada guarda, por producto, el **tamaño, las opciones elegidas, los ingredientes quitados y las adiciones con su precio en ese momento**. Se ve en el detalle de la venta, en la pantalla de Ventas actual y en la pantalla de pedidos de cocina, de forma legible ("24 oz · Salsas: mora, arequipe · Sin cebolla · + Nutella"). Desde la pantalla de Ventas una venta guiada se puede ver, anular y recibir pagos; para cambiar sus productos u opciones se abre en la pantalla guiada. | Debe |
 | RF-11 | **Nota libre** opcional por producto para lo que no esté configurado. | Debería |
 | RF-12 | Tras registrar, la pantalla vuelve sola al inicio, lista para el siguiente cliente, mostrando una confirmación breve con el número de pedido. | Debe |
 
@@ -64,7 +64,7 @@ Que el vendedor registre un pedido completo y bien detallado en pocos toques, co
 |---|---|
 | RNF-01 | Diseñada para touch: tablet como dispositivo principal (vertical y horizontal), y también celular desde 360 px y computador. Botones y tarjetas de al menos 48 px, bien separados; nada depende del hover ni del teclado. |
 | RNF-02 | **Una decisión por pantalla**, sin formularios largos ni diálogos con muchos campos, y sin scroll horizontal. Aspecto moderno y limpio: tarjetas grandes, poco texto, colores de categoría, transición clara entre pasos e indicador de en qué paso va. |
-| RNF-03 | Las ventas existentes, la pantalla de Ventas, los reportes (incluidos ventas por línea y resultado por centro) y la caja siguen funcionando y mostrando los mismos valores. Una venta guiada cuenta en todos ellos igual que una venta normal del mismo valor. |
+| RNF-03 | Las ventas existentes, la pantalla de Ventas, los reportes (incluidos ventas por línea y resultado por centro) y la caja siguen funcionando y mostrando los mismos valores. Una venta guiada cuenta en todos ellos igual que una venta normal del mismo valor. Cada adición cuenta como venta de su producto en la línea **Adiciones**, así que en ventas por línea aparece una fila por cada adición vendida, y el producto principal cuenta en su línea por el valor de su tamaño. |
 | RNF-04 | La existencia de los productos se descuenta igual que hoy por cada producto vendido; los ingredientes y opciones **no** descuentan inventario en esta feature. |
 | RNF-05 | Cambiar después la configuración del menú (precios, recetas, opciones) no altera las ventas ya registradas: guardan una copia de lo elegido. |
 | RNF-06 | Respuesta inmediata al tocar (sin esperas visibles entre pasos de un mismo producto) en una tablet de gama media con conexión normal. |
@@ -98,7 +98,8 @@ Que el vendedor registre un pedido completo y bien detallado en pocos toques, co
 - Descuento de insumos del inventario por receta: feature posterior de producción/ensambles.
 - Cambios a la pantalla de Ventas actual, más allá de **mostrar** el detalle de las ventas guiadas (RF-10).
 - Combos con precio especial, descuentos y propinas.
-- Impresión de tickets y comandas con el nuevo detalle (ver P-11).
+- Impresión de tickets y comandas con el nuevo detalle (P-11): la impresión está deshabilitada en la nube.
+- Sugerencias de venta cruzada al terminar un producto ("¿Le agrega una bebida?") (P-13).
 
 ## 9. Impacto esperado
 
@@ -119,11 +120,11 @@ Que el vendedor registre un pedido completo y bien detallado en pocos toques, co
 | P-06 | ¿Todos los productos pasan por el flujo? | Solo los configurados; los demás se agregan con un toque (RF-03). Propuesta a confirmar. | resuelta |
 | P-07 | ¿Quién y dónde configura ingredientes y adiciones? | En un módulo aparte: feature 004 (2026-11-28). | resuelta |
 | P-08 | ¿Reemplaza la pantalla de Ventas o convive? | Convive: pantalla nueva sin tocar la actual (2026-11-28). | resuelta |
-| P-09 | ¿El cobro al final sigue igual que hoy (pago opcional, varios medios, cliente Mostrador por defecto)? Propuesta: sí. | | abierta |
-| P-10 | **Editar una venta guiada desde la pantalla de Ventas actual**: propuesta: allí se puede ver su detalle, anularla y registrar pagos, pero para cambiar productos u opciones se abre en la pantalla guiada (para no perder el detalle). ¿De acuerdo? | | abierta |
-| P-11 | ¿La comanda y el ticket impresos deben llevar el nuevo detalle en esta feature? Hoy la impresión está deshabilitada en la nube. | | abierta |
-| P-12 | ¿Se pide un **nombre o número de llamado** para el cliente (para entregar el pedido), o basta el número de pedido? | | abierta |
-| P-13 | ¿Hace falta un paso de **sugerencia** al final de cada producto ("¿Le agrega una bebida?"), o basta con volver al menú? | | abierta |
+| P-09 | ¿El cobro al final sigue igual que hoy (pago opcional, varios medios, cliente Mostrador por defecto)? Propuesta: sí. | Sí, igual que hoy (2026-11-28). RF-09. | resuelta |
+| P-10 | **Editar una venta guiada desde la pantalla de Ventas actual**: propuesta: allí se puede ver su detalle, anularla y registrar pagos, pero para cambiar productos u opciones se abre en la pantalla guiada (para no perder el detalle). ¿De acuerdo? | Sí: en Ventas solo ver, anular y registrar pagos; la edición se hace en la pantalla guiada (2026-11-28). RF-10. | resuelta |
+| P-11 | ¿La comanda y el ticket impresos deben llevar el nuevo detalle en esta feature? Hoy la impresión está deshabilitada en la nube. | No en esta feature; queda fuera de alcance (2026-11-28). | resuelta |
+| P-12 | ¿Se pide un **nombre o número de llamado** para el cliente (para entregar el pedido), o basta el número de pedido? | Nombre de llamado opcional en el resumen; si no se escribe, basta el número de pedido (2026-11-28). RF-09. | resuelta |
+| P-13 | ¿Hace falta un paso de **sugerencia** al final de cada producto ("¿Le agrega una bebida?"), o basta con volver al menú? | No: al agregar un producto se vuelve al menú. Fuera de alcance (2026-11-28). | resuelta |
 
 ## Historial
 
@@ -132,3 +133,5 @@ Que el vendedor registre un pedido completo y bien detallado en pocos toques, co
 | 2026-11-22 | Borrador inicial a partir de la descripción del usuario |
 | 2026-11-24 | Pausada para priorizar líneas de producto (002) y centros de costo (003) |
 | 2026-11-28 | Se retoma. Se separa la configuración del menú en la feature 004. Se incorporan tamaños, cantidades de toppings y salsas por tamaño, adiciones dulces y saladas, pantalla aparte que no toca Ventas, tablet en mostrador, pedido en curso visible, cobro y meta de tiempo. Preguntas P-01 a P-08 resueltas; nuevas P-09 a P-13. |
+| 2026-11-28 | RNF-03: las adiciones cuentan en la línea Adiciones, una fila por adición (de la respuesta a 004 P-04). |
+| 2026-11-28 | P-09 a P-13 resueltas: cobro igual que hoy, edición solo desde la pantalla guiada, nombre de llamado opcional, sin impresión ni sugerencias en esta feature. |

@@ -14,8 +14,8 @@ Leyenda: ✅ aprobado · 📝 en trabajo · · no iniciado. Para pausar o descar
 <!-- indice:inicio -->
 | Feature | Nombre | Estado | spec design plan impl |
 |---|---|---|---|
-| [001-toma-de-pedido-guiada](./001-toma-de-pedido-guiada/) | Toma de pedido guiada | spec (en-revision) | 📝 · · · |
+| [001-toma-de-pedido-guiada](./001-toma-de-pedido-guiada/) | Toma de pedido guiada | spec (aprobado) | ✅ · · · |
 | [002-lineas-de-producto](./002-lineas-de-producto/) | Líneas de producto y ventas por línea | terminado | ✅ ✅ ✅ ✅ |
 | [003-centros-de-costo-en-compras](./003-centros-de-costo-en-compras/) | Centros de costo en compras | terminado | ✅ ✅ ✅ ✅ |
-| [004-configuracion-de-productos-armables](./004-configuracion-de-productos-armables/) | Configuración de productos armables (menú y ensambles) | spec (en-revision) | 📝 · · · |
+| [004-configuracion-de-productos-armables](./004-configuracion-de-productos-armables/) | Configuración de productos armables (menú y ensambles) | design (borrador) | ✅ 📝 · · |
 <!-- indice:fin -->
