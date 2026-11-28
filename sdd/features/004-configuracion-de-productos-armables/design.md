@@ -38,7 +38,7 @@ aprobado: 2026-11-28
 ### D-03: Dos clases de grupos: de selección y de adiciones
 
 - `grupos_opciones.tipo`: `SELECCION` (toppings estándar, toppings premium, salsas, proteína…: opciones sin precio, con cantidad incluida) o `ADICIONES` (adiciones dulces, adiciones saladas: opciones con precio, sin límite, cada una con cantidad).
-- Un grupo `SELECCION` solo admite opciones de tipo `INGREDIENTE`, `TOPPING` o `SALSA`; un grupo `ADICIONES` solo admite opciones de tipo `ADICION`.
+- Un grupo `SELECCION` solo admite opciones de tipo `INGREDIENTE`, `TOPPING` o `SALSA`. Un grupo `ADICIONES` admite **cualquier opción que tenga producto enlazado** (D-12): adiciones puras (Nutella, Tocineta) y también toppings, salsas o ingredientes que se cobran como extra.
 - Las adiciones permitidas de un producto (RF-07) son simplemente los grupos `ADICIONES` asignados a él. "Solo dulces, solo saladas, ambas o ninguna" = asignar uno, el otro, ambos o ninguno.
 - Estándar y premium son grupos separados con su propia cantidad (P-03).
 
@@ -87,6 +87,15 @@ Líneas, centros y tipos de gasto no pasan estos parámetros, así que funcionan
 - `GET /api/menu/carta` devuelve en una sola respuesta las categorías activas con sus productos completos, cada variante con su precio actual, y los pasos con sus reglas efectivas y solo las opciones activas y no agotadas.
 - **Por qué**: la 001 necesita respuesta inmediata entre pasos (001 RNF-06): se carga una vez al abrir la pantalla y se recorre en memoria. La vista previa de esta feature (RF-10) usa la misma respuesta, así que muestra exactamente lo que verá el vendedor.
 
+### D-12: Toppings, salsas e ingredientes que también son adiciones
+
+- **Opciones consideradas**: A) duplicar la opción ("Kiwi" topping y "Kiwi" adición); B) una sola opción con un producto enlazado **opcional** que la habilita como adición.
+- **Elegida**: B (ajuste pedido por el usuario al aprobar el plan).
+- **Regla**: `opciones_menu.idProducto` es obligatorio para el tipo `ADICION` y opcional para los demás. Si un topping, salsa o ingrediente tiene producto, se puede incluir en grupos `ADICIONES` y se cobra al precio de ese producto. Varias opciones pueden compartir el mismo producto (todos los toppings con "Topping adicional" a 1.000) o cada una tener el suyo; es configurable.
+- **Por qué**: un vaso incluye 2 toppings y 1 salsa, y si el cliente pide otro topping, es el mismo Kiwi: un solo registro, un solo agotado (D-06) y, más adelante, un solo insumo (RNF-05).
+- **Línea de adiciones no fija**: el producto enlazado puede ser de cualquier línea. En la UI, el selector filtra por defecto las líneas cuyo nombre contiene "Adicion" (hoy "Adiciones - Dulces" y "Adiciones - Saladas"), con opción de ver todas. La carga inicial indica la línea de cada producto de adición que cree.
+- **Consecuencias**: la 001 debe guardar en la venta el nombre de la opción junto al producto cobrado ("Topping adicional · Kiwi"), porque el producto puede ser compartido. Va en el design de la 001.
+
 ### D-11: Productos simples en lote
 
 - Para el escenario 6 ("basta con ponerla en Bebidas"), `POST /api/menu/productos/desde-productos` recibe una categoría y una lista de productos existentes, y crea un producto del menú por cada uno, con una sola variante sin nombre corto, sin grupos y sin receta. En la 001 se agrega con un toque.
@@ -103,7 +112,7 @@ Todas las tablas nuevas llevan `idCompania INTEGER NOT NULL` (constitución §3)
 | `categorias_menu` | Nueva | `idCategoriaMenu` PK, `idCompania`, `nombre` NN, `color` TEXT NN (hex), `icono` TEXT NN (`mdi-*`), `orden` INTEGER NN =0, `activa` INTEGER NN =1, `fechaRegistro`. UNIQUE `(idCompania, nombre COLLATE NOCASE)` |
 | `productos_menu` | Nueva | `idProductoMenu` PK, `idCompania`, `idCategoriaMenu` NN FK → `categorias_menu` (RESTRICT), `nombre` NN, `descripcion` TEXT ='', `orden` INTEGER NN =0, `activo` INTEGER NN =1, `fechaRegistro`. UNIQUE `(idCompania, nombre COLLATE NOCASE)` |
 | `variantes_producto_menu` | Nueva | `idVariante` PK, `idCompania`, `idProductoMenu` NN FK (CASCADE), `idProducto` FK → `productos` (RESTRICT), **nullable** (D-09), `nombreCorto` TEXT NN ='' ("16 oz"; vacío en productos de un solo tamaño), `orden` INTEGER NN =0, `agotado` INTEGER NN =0. UNIQUE `(idProductoMenu, idProducto)` |
-| `opciones_menu` | Nueva | `idOpcion` PK, `idCompania`, `nombre` NN, `tipo` TEXT NN (`INGREDIENTE`, `TOPPING`, `SALSA`, `ADICION`), `sabor` TEXT NN (`DULCE`, `SALADA`), `idProducto` FK → `productos` (RESTRICT), nullable: **obligatorio si y solo si** `tipo = 'ADICION'`, `activo` NN =1, `agotado` NN =0, `fechaRegistro`. UNIQUE `(idCompania, tipo, nombre COLLATE NOCASE)` (una salsa "Arequipe" y una adición "Arequipe" pueden convivir) |
+| `opciones_menu` | Nueva | `idOpcion` PK, `idCompania`, `nombre` NN, `tipo` TEXT NN (`INGREDIENTE`, `TOPPING`, `SALSA`, `ADICION`), `sabor` TEXT NN (`DULCE`, `SALADA`), `idProducto` FK → `productos` (RESTRICT), nullable: **obligatorio** si `tipo = 'ADICION'`, opcional en los demás tipos (los habilita como adición, D-12), `activo` NN =1, `agotado` NN =0, `fechaRegistro`. UNIQUE `(idCompania, tipo, nombre COLLATE NOCASE)` (una salsa "Arequipe" y una adición "Arequipe" pueden convivir) |
 | `grupos_opciones` | Nueva | `idGrupoOpciones` PK, `idCompania`, `nombre` NN, `tipo` TEXT NN (`SELECCION`, `ADICIONES`), `activo` NN =1, `fechaRegistro`. UNIQUE `(idCompania, nombre COLLATE NOCASE)` |
 | `grupos_opciones_items` | Nueva | `idGrupoOpciones` NN FK (CASCADE), `idOpcion` NN FK (RESTRICT), `idCompania`, `orden` INTEGER NN =0. PK `(idGrupoOpciones, idOpcion)` |
 | `productos_menu_grupos` | Nueva | `idProductoMenuGrupo` PK, `idCompania`, `idProductoMenu` NN FK (CASCADE), `idGrupoOpciones` NN FK (RESTRICT), `orden` INTEGER NN =0, `incluidas` INTEGER NN =0, `minimo` INTEGER NN =0, `permiteRepetir` INTEGER NN =0. UNIQUE `(idProductoMenu, idGrupoOpciones)`. En grupos `ADICIONES`, `incluidas`/`minimo` se ignoran (0) |
@@ -168,7 +177,7 @@ CREATE TABLE IF NOT EXISTS opciones_menu (
   activo INTEGER NOT NULL DEFAULT 1,
   agotado INTEGER NOT NULL DEFAULT 0,
   fechaRegistro TEXT,
-  CHECK ((tipo = 'ADICION') = (idProducto IS NOT NULL))
+  CHECK (tipo <> 'ADICION' OR idProducto IS NOT NULL)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_opciones_menu_nombre ON opciones_menu (idCompania, tipo, nombre COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS ix_opciones_producto ON opciones_menu (idProducto);
@@ -232,7 +241,7 @@ erDiagram
     categorias_menu ||--o{ productos_menu : idCategoriaMenu
     productos_menu ||--o{ variantes_producto_menu : idProductoMenu
     productos |o--o{ variantes_producto_menu : "idProducto (precio, existencia, línea)"
-    productos |o--o{ opciones_menu : "idProducto (solo ADICION)"
+    productos |o--o{ opciones_menu : "idProducto (precio como adición)"
     grupos_opciones ||--o{ grupos_opciones_items : idGrupoOpciones
     opciones_menu ||--o{ grupos_opciones_items : idOpcion
     productos_menu ||--o{ productos_menu_grupos : idProductoMenu
@@ -256,11 +265,11 @@ Todas detrás de autenticación, filtradas por `companiaId(req)`, escrituras mul
 | DELETE | `/api/menu/categorias/:id` | — | 204 | 409 `EN_USO { cantidadProductos }` → la UI ofrece desactivar (CA-01) |
 | PUT | `/api/menu/categorias/orden` | `{ ids: [idCategoriaMenu…] }` | `[categorías]` | 400 si falta alguna o sobra |
 | GET | `/api/menu/opciones` | `?incluirInactivas=1&tipo=` | `[{ idOpcion, nombre, tipo, sabor, idProducto, producto, precio, activo, agotado, cantidadGrupos, cantidadRecetas }]`; `precio`/`producto` son columnas calculadas desde `productos` | — |
-| POST / PUT | `/api/menu/opciones[/:id]` | `{ nombre, tipo, sabor, idProducto?, activo?, agotado? }` | opción | 400 tipo o sabor inválido; 400 `ADICION` sin producto, u otro tipo con producto; 400 cambiar el tipo de una opción que está en grupos o recetas; 409 duplicado |
+| POST / PUT | `/api/menu/opciones[/:id]` | `{ nombre, tipo, sabor, idProducto?, activo?, agotado? }` | opción | 400 tipo o sabor inválido; 400 `ADICION` sin producto; 400 cambiar el tipo de una opción que está en grupos o recetas; 409 duplicado |
 | DELETE | `/api/menu/opciones/:id` | — | 204 | 409 `EN_USO { cantidadGrupos, cantidadRecetas }` |
 | GET | `/api/menu/grupos` | `?incluirInactivas=1` | `[{ idGrupoOpciones, nombre, tipo, activo, opciones: [{ idOpcion, nombre, tipo, sabor, agotado, precio }], cantidadProductos }]` | — |
 | POST / PUT | `/api/menu/grupos[/:id]` | `{ nombre, tipo, activo? }` | grupo | 400; 409; 400 cambiar el tipo si tiene opciones |
-| PUT | `/api/menu/grupos/:id/opciones` | `{ idOpciones: [ordenadas] }` | grupo con opciones | 400 si alguna opción no es compatible con el tipo del grupo (D-03) |
+| PUT | `/api/menu/grupos/:id/opciones` | `{ idOpciones: [ordenadas] }` | grupo con opciones | 400 si alguna opción no es compatible con el tipo del grupo (D-03, D-12): en `ADICIONES`, una opción sin producto |
 | DELETE | `/api/menu/grupos/:id` | — | 204 | 409 `EN_USO { cantidadProductos }` |
 
 ### 4.2 Productos del menú
@@ -451,7 +460,7 @@ Desde la vista **Menú**, marcar un agotado toma 2 toques (pestaña *Agotados* +
 ### 6.2 Precio
 
 - Precio de una variante = `productos.precioVenta` actual del producto enlazado. `precioDesde` = el menor precio entre las variantes no agotadas (o entre todas si todas están agotadas).
-- Precio de una adición = `productos.precioVenta` de su producto. Las opciones incluidas y los ingredientes no tienen precio (RF-03, RF-06).
+- Precio de una opción pedida como adición = `productos.precioVenta` de su producto. Esa misma opción elegida dentro de un grupo `SELECCION` o en la receta no se cobra (RF-03, RF-06, D-12).
 - Nada de esto se copia en ventas en esta feature; la 001 guardará la copia al vender (001 RNF-05).
 
 ### 6.3 Regla efectiva (D-04)
@@ -465,10 +474,10 @@ Desde la vista **Menú**, marcar un agotado toma 2 toques (pestaña *Agotados* +
 ### 6.5 Carga inicial (P-06)
 
 - `backend/scripts/cargar-menu-inicial.js <archivo.json> [idCompania=1]`. Corre contra la base real como los demás scripts (`node scripts/...` desde `backend/`), pero primero se prueba con una copia de producción.
-- Formato del JSON: `categorias[]`, `opciones[]` (`nombre`, `tipo`, `sabor`, y para adiciones `producto` o `precio`), `grupos[]` (`nombre`, `tipo`, `opciones[]` por nombre) y `productos[]` (`nombre`, `categoria`, `variantes[]` con `nombreCorto` y `producto` por descripción, `grupos[]` con `incluidas`, `minimo` y `porTamano`, `receta[]`, `adiciones[]`).
-- Las referencias a productos se resuelven por `descripcion` exacta (sin distinguir mayúsculas ni espacios de más). Si una adición no tiene producto, el script crea uno en la línea **Adiciones** con el precio indicado, existencia 0 y stock 0, con código de `siguienteCodigoProducto`. Si la línea Adiciones no existe, el script se detiene.
+- Formato del JSON: `categorias[]`, `opciones[]` (`nombre`, `tipo`, `sabor` y, si se puede pedir como adición, `producto` existente o `precio` + `linea` para crearlo), `grupos[]` (`nombre`, `tipo`, `opciones[]` por nombre) y `productos[]` (`nombre`, `categoria`, `variantes[]` con `nombreCorto` y `producto` por descripción, `grupos[]` con `incluidas`, `minimo` y `porTamano`, `receta[]`, `adiciones[]`).
+- Las referencias a productos se resuelven por `descripcion` exacta (sin distinguir mayúsculas ni espacios de más). Si una opción trae `precio` y `linea` en lugar de `producto`, el script crea el producto en esa línea con el precio indicado, existencia 0 y stock 0, con código de `siguienteCodigoProducto`. Si la línea no existe, el script se detiene.
 - Todo dentro de una transacción. Marcador `MENU_INICIAL_V1_<idCompania>` en `comun` para no correr dos veces. Antes de escribir imprime un resumen ("se crearán N categorías, M opciones, K productos de adición nuevos…") y solo escribe con `--aplicar`.
-- `backend/scripts/validate-menu-inicial.js` comprueba conteos y que toda adición tenga producto en la línea Adiciones.
+- `backend/scripts/validate-menu-inicial.js` comprueba conteos, que toda opción de tipo `ADICION` y toda opción de un grupo `ADICIONES` tenga producto.
 - El usuario entrega su lista del menú; la convertimos a este JSON en la fase de implementación.
 
 ## 7. Impacto en caja, inventario y reportes
@@ -532,3 +541,4 @@ Rutas detrás del middleware de autenticación. Cualquier usuario puede configur
 |---|---|
 | 2026-11-28 | Borrador inicial |
 | 2026-11-28 | Design aprobado por el usuario |
+| 2026-11-28 | D-12: toppings, salsas e ingredientes también pueden ser adiciones (producto enlazado opcional); `CHECK` de `opciones_menu` relajado; línea de adiciones elegible. Ajuste pedido y aprobado por el usuario junto con el plan. |

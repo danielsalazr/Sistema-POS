@@ -1,11 +1,11 @@
 ---
 feature: 004-configuracion-de-productos-armables
 fase: plan
-estado: en-revision     # borrador | en-revision | aprobado
+estado: aprobado        # borrador | en-revision | aprobado
 design: ./design.md     # debe estar aprobado
 rama: feat/004-configuracion-de-productos-armables
 creado: 2026-11-28
-aprobado:
+aprobado: 2026-11-28
 ---
 
 # Plan: Configuración de productos armables (menú y ensambles)
@@ -15,8 +15,8 @@ aprobado:
 ## 1. Preparación
 
 - [ ] Rama `feat/004-configuracion-de-productos-armables` creada desde `feat/danielvaldes` actualizada (donde están 002 y 003). Al terminar se integra de vuelta en `feat/danielvaldes`, como se hizo con 002 y 003.
-- [ ] Backup de producción descargado (`Empresa → Descargar backup`) en `C:\pos-pruebas-004\sublime-pos.sqlite`, más una segunda copia intacta para repetir pruebas desde cero. La base local de `backend/data` es del 2026-11-22 y no tiene las tablas de 002 y 003, así que no sirve para probar.
-- [ ] Valores de referencia sobre la copia: conteo de `productos`, `SUM(existencia)`, resumen de `Caja` de noviembre de 2026 y totales de ventas por línea de noviembre.
+- [x] Backup de producción del 2026-11-28 16:54 (`Descargas/dela-pos-2026-11-28-16-54-32.sqlite`, `integrity_check` ok) copiado en `C:\pos-pruebas-004\sublime-pos.sqlite` y en `C:\pos-pruebas-004-intacta\` para repetir pruebas desde cero.
+- [x] Valores de referencia sobre la copia: 31 productos, `SUM(existencia)` 16.593; noviembre de 2026: 53 ventas, `SUM(monto)` 1.346.000, `SUM(pago)` 1.330.000; 25 compras por 809.965. Líneas: 9 (incluye "Adiciones - Dulces" con 3 productos y "Adiciones - Saladas" con 0). Caja y ventas por línea de noviembre se toman por API en T-01.
 - [ ] Backend local contra la copia: `$env:DATA_DIR="C:\pos-pruebas-004"; npm run dev:backend`, y el frontend con `npm run dev:frontend`.
 - [ ] Para la tarea T-15: la lista del menú del usuario (categorías, productos con sus tamaños, toppings estándar y premium, salsas, recetas de los salados y adiciones con su precio).
 
@@ -54,10 +54,10 @@ aprobado:
 - **Cubre**: RF-03, RF-08 (opciones); CA-03 (backend)
 - **Depende de**: T-02
 - **Archivos**: `backend/src/server.js`
-- **Pasos**: registrar `/api/menu/opciones` con `camposExtra` `tipo`, `sabor`, `idProducto` y `agotado`, columnas calculadas `producto` y `precio` desde `productos`, usos `cantidadGrupos` y `cantidadRecetas`, y filtro `?tipo=`. Validaciones del design §4.1: tipo y sabor válidos, producto obligatorio solo para `ADICION` y de la compañía, sin cambiar el tipo si la opción está en uso. Los errores del `CHECK` se devuelven como 400 con mensaje claro, nunca como 500.
+- **Pasos**: registrar `/api/menu/opciones` con `camposExtra` `tipo`, `sabor`, `idProducto` y `agotado`, columnas calculadas `producto` y `precio` desde `productos`, usos `cantidadGrupos` y `cantidadRecetas`, y filtro `?tipo=`. Validaciones del design §4.1 y D-12: tipo y sabor válidos, producto obligatorio para `ADICION` y opcional en los demás tipos (siempre de la compañía), sin cambiar el tipo si la opción está en uso. Los errores del `CHECK` se devuelven como 400 con mensaje claro, nunca como 500.
 - **Verificación** con `curl`:
   - Crear la salsa "Arequipe" y la adición "Arequipe" (ambas OK; nombre duplicado en el mismo tipo → 409).
-  - Adición sin producto → 400.
+  - Adición sin producto → 400. Topping "Kiwi" con producto "Topping adicional" → OK, con `precio` 1.000; topping sin producto → OK, `precio` null.
   - El GET de la adición trae `precio` igual a `productos.precioVenta`; cambiar el precio en Productos se refleja en el GET.
   - Marcar `agotado: 1` y volver a 0.
 
@@ -73,8 +73,8 @@ aprobado:
   4. No se puede cambiar el tipo de un grupo que tiene opciones.
 - **Verificación**:
   - Crear "Salsas" (`SELECCION`) con 4 salsas en un orden y releerlas en ese orden.
-  - Intentar meter una adición en "Salsas" → 400.
-  - Crear "Adiciones dulces" (`ADICIONES`) con Nutella.
+  - Intentar meter una adición pura en "Salsas" → 400.
+  - Crear "Adiciones dulces" (`ADICIONES`) con Nutella y Kiwi (topping con producto) → OK; con un topping sin producto → 400 (D-12).
   - Eliminar una opción que está en un grupo → 409 `EN_USO`.
 
 ### T-05: Productos del menú: listar, leer, crear, editar y eliminar
@@ -152,7 +152,7 @@ aprobado:
 - **Archivos**: `frontend/src/components/menu/OpcionesMenuPanel.vue` (nuevo), `MenuView.vue`
 - **Pasos**:
   1. Lista con chips por tipo, buscador y chip dulce/salada.
-  2. Diálogo de crear y editar con tipo y sabor como botones grandes (`v-btn-toggle`). Para `ADICION`, un selector de producto que por defecto filtra la línea Adiciones, con un interruptor "Ver todos", y que muestra su precio.
+  2. Diálogo de crear y editar con tipo y sabor como botones grandes (`v-btn-toggle`). Interruptor "Se puede pedir como adición" (siempre activo y fijo para `ADICION`) que muestra un selector de producto filtrado por defecto a las líneas cuyo nombre contiene "Adicion", con "Ver todas las líneas", y el precio del producto (D-12).
   3. Desactivar y eliminar con el diálogo de 409.
 - **Verificación**: crear 3 salsas, 2 toppings, 2 ingredientes y 2 adiciones en 360 px; cada una muestra si es dulce o salada; la adición muestra el precio de su producto.
 
@@ -162,7 +162,7 @@ aprobado:
 - **Depende de**: T-04, T-10
 - **Archivos**: `frontend/src/components/menu/GruposOpcionesPanel.vue` (nuevo), `MenuView.vue`
 - **Pasos**: tarjetas de grupo con su tipo y sus opciones como chips. Al editar, un diálogo con casillas filtradas según el tipo del grupo y ▲▼ para ordenar las elegidas.
-- **Verificación**: armar "Salsas", "Toppings estándar", "Toppings premium", "Adiciones dulces" y "Adiciones saladas" en tablet; las adiciones no aparecen al editar "Salsas".
+- **Verificación**: armar "Salsas", "Toppings estándar", "Toppings premium", "Adiciones dulces" (con Nutella y los toppings que tengan producto) y "Adiciones saladas" en tablet; las adiciones puras no aparecen al editar "Salsas" y los toppings sin producto no aparecen al editar "Adiciones dulces".
 
 ### T-12: Pestaña Productos y productos simples
 
@@ -213,7 +213,7 @@ aprobado:
 - **Pasos**:
   1. Pasar la lista del usuario al formato JSON del design §6.5 y revisarlo con el usuario.
   2. Script con simulación por defecto (resumen de lo que creará y de cada referencia que no encuentra), `--aplicar`, transacción única y marcador `MENU_INICIAL_V1_<idCompania>`.
-  3. Si una adición no tiene producto, el script crea uno en la línea Adiciones, y se detiene si esa línea no existe.
+  3. Si una opción trae `precio` y `linea` en vez de `producto`, el script crea el producto en esa línea, y se detiene si la línea no existe.
   4. Script de validación.
 - **Verificación**, sobre la copia intacta:
   - La simulación no escribe nada (conteos iguales).
@@ -276,3 +276,4 @@ Según `deploy/GUIA-DESPLIEGUE.md`:
 | Fecha | Cambio |
 |---|---|
 | 2026-11-28 | Borrador inicial |
+| 2026-11-28 | Ajustes por D-12 (toppings y salsas como adiciones) en T-03, T-04, T-10, T-11 y T-15; preparación con el backup del día. Plan aprobado por el usuario. |
