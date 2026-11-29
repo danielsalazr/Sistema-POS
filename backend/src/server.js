@@ -113,8 +113,14 @@ function esErrorUnico(err) {
 // CRUD de catalogos simples por compania: { id, idCompania, nombre, <campoActivo>, fechaRegistro }.
 // usos: [{ campo, sql }] donde sql cuenta referencias usando el parametro @id.
 // camposExtra: { campo: (valor, idCompania, registroActual) => valorNormalizado } para columnas adicionales editables.
-function registrarCatalogo({ ruta, tabla, id, campoActivo, etiqueta, usos = [], camposExtra = {} }) {
-  const columnasUso = usos.map((uso) => `(${uso.sql.replaceAll('@id', `t.${id}`)}) AS ${uso.campo}`).join(', ');
+// ordenarPor: SQL del ORDER BY del listado. columnasCalculadas: [{ campo, sql }] de solo lectura que no cuentan como uso
+// (design 004 D-08). filtros: { parametroQuery: (valor) => ({ sql, params }) } para filtrar el listado.
+// validar: (registroFinal, idCompania, registroActual) => void, se llama antes de insertar o actualizar.
+function registrarCatalogo({
+  ruta, tabla, id, campoActivo, etiqueta, usos = [], camposExtra = {},
+  ordenarPor = 't.nombre COLLATE NOCASE', columnasCalculadas = [], filtros = {}, validar = null, porDefecto = null
+}) {
+  const columnasUso = [...usos, ...columnasCalculadas].map((uso) => `(${uso.sql.replaceAll('@id', `t.${id}`)}) AS ${uso.campo}`).join(', ');
   const selectBase = `SELECT t.*${columnasUso ? `, ${columnasUso}` : ''} FROM ${tabla} t`;
   const obtener = (idCompania, idRegistro) => db.prepare(`${selectBase} WHERE t.idCompania = ? AND t.${id} = ?`).get(idCompania, idRegistro);
   const nombreValido = (valor) => {
@@ -126,7 +132,16 @@ function registrarCatalogo({ ruta, tabla, id, campoActivo, etiqueta, usos = [], 
 
   app.get(ruta, (req, res) => {
     const filtroActivo = req.query.incluirInactivas === '1' ? '' : `AND t.${campoActivo} = 1`;
-    res.json(db.prepare(`${selectBase} WHERE t.idCompania = ? ${filtroActivo} ORDER BY t.nombre COLLATE NOCASE`).all(companiaId(req)));
+    const extrasSql = [];
+    const extrasParams = [];
+    for (const [parametro, construir] of Object.entries(filtros)) {
+      if (req.query[parametro] === undefined || req.query[parametro] === '') continue;
+      const { sql, params } = construir(req.query[parametro]);
+      extrasSql.push(`AND ${sql}`);
+      extrasParams.push(...params);
+    }
+    res.json(db.prepare(`${selectBase} WHERE t.idCompania = ? ${filtroActivo} ${extrasSql.join(' ')} ORDER BY ${ordenarPor}`)
+      .all(companiaId(req), ...extrasParams));
   });
 
   app.post(ruta, (req, res) => {
@@ -135,6 +150,12 @@ function registrarCatalogo({ ruta, tabla, id, campoActivo, etiqueta, usos = [], 
     const extras = Object.entries(camposExtra)
       .filter(([campo]) => req.body[campo] !== undefined)
       .map(([campo, normalizar]) => [campo, normalizar(req.body[campo], idCompania, null)]);
+    if (porDefecto) {
+      for (const [campo, valor] of Object.entries(porDefecto(idCompania))) {
+        if (!extras.some(([existente]) => existente === campo)) extras.push([campo, valor]);
+      }
+    }
+    if (validar) validar({ nombre, ...Object.fromEntries(extras) }, idCompania, null);
     try {
       const columnas = ['idCompania', 'nombre', campoActivo, 'fechaRegistro', ...extras.map(([campo]) => campo)];
       const result = db.prepare(`INSERT INTO ${tabla} (${columnas.join(', ')}) VALUES (${columnas.map(() => '?').join(', ')})`)
@@ -156,6 +177,7 @@ function registrarCatalogo({ ruta, tabla, id, campoActivo, etiqueta, usos = [], 
     for (const [campo, normalizar] of Object.entries(camposExtra)) {
       if (req.body[campo] !== undefined) cambios[campo] = normalizar(req.body[campo], idCompania, actual);
     }
+    if (validar) validar({ ...actual, ...cambios }, idCompania, actual);
     const campos = Object.keys(cambios);
     if (campos.length) {
       try {
@@ -474,6 +496,710 @@ app.get('/api/reportes/resultado-por-centro', (req, res) => {
   });
 });
 
+// ============================================================================
+// Feature 004: configuracion del menu (design 004).
+// Las variantes y las opciones cobrables se enlazan con productos existentes, de donde toman
+// precio, existencia y linea (D-01, D-12). Nada de este bloque escribe en tablas existentes.
+// ============================================================================
+
+const TIPOS_OPCION = ['INGREDIENTE', 'TOPPING', 'SALSA', 'ADICION'];
+const SABORES = ['DULCE', 'SALADA'];
+const TIPOS_GRUPO = ['SELECCION', 'ADICIONES'];
+
+function enteroNoNegativo(valor, campo) {
+  const n = Number(valor);
+  if (!Number.isInteger(n) || n < 0) throw httpError(400, `${campo} debe ser un numero entero mayor o igual a 0`);
+  return n;
+}
+
+function booleano01(valor) {
+  return valor === true || valor === '1' || Number(valor) === 1 ? 1 : 0;
+}
+
+function enumValido(valor, lista, campo) {
+  const normalizado = String(valor ?? '').trim().toUpperCase();
+  if (!lista.includes(normalizado)) throw httpError(400, `${campo} no es valido. Valores posibles: ${lista.join(', ')}`);
+  return normalizado;
+}
+
+// Producto existente de la compania; null = sin producto.
+function productoDeCompania(idCompania, valor) {
+  if (valor === null || valor === undefined || valor === '' || Number(valor) === 0) return null;
+  const producto = db.prepare('SELECT idProducto FROM productos WHERE idCompania = ? AND idProducto = ?').get(idCompania, numeric(valor, -1));
+  if (!producto) throw httpError(400, 'El producto no existe en esta compania');
+  return producto.idProducto;
+}
+
+// Reordena todos los registros de una tabla (opcionalmente dentro de un filtro) segun la lista de ids.
+function reordenar({ tabla, id, idCompania, ids, filtroSql = '', filtroParams = [] }) {
+  const actuales = db.prepare(`SELECT ${id} AS id FROM ${tabla} WHERE idCompania = ? ${filtroSql}`).all(idCompania, ...filtroParams).map((fila) => fila.id);
+  const pedidos = (Array.isArray(ids) ? ids : []).map((valor) => numeric(valor, -1));
+  const validos = pedidos.length === actuales.length
+    && new Set(pedidos).size === pedidos.length
+    && pedidos.every((valor) => actuales.includes(valor));
+  if (!validos) throw httpError(400, 'La lista de orden debe incluir exactamente todos los registros, sin repetir');
+  db.transaction(() => {
+    const actualizar = db.prepare(`UPDATE ${tabla} SET orden = ? WHERE idCompania = ? AND ${id} = ?`);
+    pedidos.forEach((valor, indice) => actualizar.run(indice, idCompania, valor));
+  })();
+}
+
+// --- Categorias de menu (RF-01) ---
+
+app.put('/api/menu/categorias/orden', (req, res) => {
+  const idCompania = companiaId(req);
+  reordenar({ tabla: 'categorias_menu', id: 'idCategoriaMenu', idCompania, ids: req.body.ids });
+  res.json(db.prepare('SELECT * FROM categorias_menu WHERE idCompania = ? ORDER BY orden, nombre COLLATE NOCASE').all(idCompania));
+});
+
+registrarCatalogo({
+  ruta: '/api/menu/categorias',
+  tabla: 'categorias_menu',
+  id: 'idCategoriaMenu',
+  campoActivo: 'activa',
+  etiqueta: 'una categoria de menu',
+  usos: [{ campo: 'cantidadProductos', sql: 'SELECT COUNT(*) FROM productos_menu pm WHERE pm.idCategoriaMenu = @id' }],
+  camposExtra: {
+    color: (valor) => {
+      const color = String(valor ?? '').trim().toLowerCase();
+      if (!/^#[0-9a-f]{6}$/.test(color)) throw httpError(400, 'El color debe tener el formato #rrggbb');
+      return color;
+    },
+    icono: (valor) => {
+      const icono = String(valor ?? '').trim();
+      if (!/^mdi-[a-z0-9-]+$/.test(icono)) throw httpError(400, 'El icono no es valido');
+      return icono;
+    },
+    orden: (valor) => enteroNoNegativo(valor, 'El orden')
+  },
+  ordenarPor: 't.orden, t.nombre COLLATE NOCASE',
+  porDefecto: (idCompania) => ({
+    orden: db.prepare('SELECT COALESCE(MAX(orden) + 1, 0) AS siguiente FROM categorias_menu WHERE idCompania = ?').get(idCompania).siguiente
+  })
+});
+
+// --- Catalogo de opciones (RF-03, D-12) ---
+
+registrarCatalogo({
+  ruta: '/api/menu/opciones',
+  tabla: 'opciones_menu',
+  id: 'idOpcion',
+  campoActivo: 'activo',
+  etiqueta: 'una opcion',
+  usos: [
+    { campo: 'cantidadGrupos', sql: 'SELECT COUNT(*) FROM grupos_opciones_items gi WHERE gi.idOpcion = @id' },
+    { campo: 'cantidadRecetas', sql: 'SELECT COUNT(*) FROM recetas_producto_menu r WHERE r.idOpcion = @id' }
+  ],
+  columnasCalculadas: [
+    { campo: 'producto', sql: 'SELECT p.descripcion FROM productos p WHERE p.idProducto = t.idProducto' },
+    { campo: 'precio', sql: 'SELECT p.precioVenta FROM productos p WHERE p.idProducto = t.idProducto' },
+    { campo: 'lineaProducto', sql: 'SELECT l.nombre FROM productos p JOIN lineas_producto l ON l.idLineaProducto = p.idLineaProducto WHERE p.idProducto = t.idProducto' },
+    {
+      campo: 'cantidadGruposAdiciones',
+      sql: "SELECT COUNT(*) FROM grupos_opciones_items gi JOIN grupos_opciones g ON g.idGrupoOpciones = gi.idGrupoOpciones WHERE gi.idOpcion = @id AND g.tipo = 'ADICIONES'"
+    }
+  ],
+  camposExtra: {
+    tipo: (valor) => enumValido(valor, TIPOS_OPCION, 'El tipo'),
+    sabor: (valor) => enumValido(valor, SABORES, 'La clasificacion dulce o salada'),
+    idProducto: (valor, idCompania) => productoDeCompania(idCompania, valor),
+    agotado: (valor) => booleano01(valor)
+  },
+  filtros: {
+    tipo: (valor) => ({ sql: 't.tipo = ?', params: [enumValido(valor, TIPOS_OPCION, 'El tipo')] })
+  },
+  validar: (registro, _idCompania, actual) => {
+    if (!registro.tipo) throw httpError(400, 'El tipo de la opcion es obligatorio');
+    if (!registro.sabor) throw httpError(400, 'Indica si la opcion es dulce o salada');
+    if (registro.tipo === 'ADICION' && !registro.idProducto) {
+      throw httpError(400, 'Una adicion debe estar enlazada con un producto, del que toma su precio');
+    }
+    if (actual && actual.tipo !== registro.tipo && (Number(actual.cantidadGrupos) > 0 || Number(actual.cantidadRecetas) > 0)) {
+      throw httpError(400, 'No se puede cambiar el tipo de una opcion que esta en grupos o recetas');
+    }
+    if (actual && actual.idProducto && !registro.idProducto && Number(actual.cantidadGruposAdiciones) > 0) {
+      throw httpError(400, 'La opcion esta en un grupo de adiciones: necesita un producto para cobrarse');
+    }
+  }
+});
+
+// --- Grupos de opciones (RF-04, D-03) ---
+
+function opcionesDeGrupos(idCompania) {
+  const filas = db.prepare(`
+    SELECT gi.idGrupoOpciones, gi.orden, o.idOpcion, o.nombre, o.tipo, o.sabor, o.activo, o.agotado, o.idProducto,
+           p.precioVenta AS precio
+    FROM grupos_opciones_items gi
+    JOIN opciones_menu o ON o.idOpcion = gi.idOpcion
+    LEFT JOIN productos p ON p.idProducto = o.idProducto
+    WHERE gi.idCompania = ?
+    ORDER BY gi.idGrupoOpciones, gi.orden, o.nombre COLLATE NOCASE
+  `).all(idCompania);
+  const porGrupo = new Map();
+  for (const fila of filas) {
+    if (!porGrupo.has(fila.idGrupoOpciones)) porGrupo.set(fila.idGrupoOpciones, []);
+    const { idGrupoOpciones, ...opcion } = fila;
+    porGrupo.get(idGrupoOpciones).push(opcion);
+  }
+  return porGrupo;
+}
+
+function listarGrupos(idCompania, { incluirInactivos = false, idGrupoOpciones = null } = {}) {
+  const grupos = db.prepare(`
+    SELECT g.*,
+           (SELECT COUNT(*) FROM productos_menu_grupos pg WHERE pg.idGrupoOpciones = g.idGrupoOpciones) AS cantidadProductos
+    FROM grupos_opciones g
+    WHERE g.idCompania = ? ${incluirInactivos ? '' : 'AND g.activo = 1'} ${idGrupoOpciones ? 'AND g.idGrupoOpciones = ?' : ''}
+    ORDER BY g.nombre COLLATE NOCASE
+  `).all(idCompania, ...(idGrupoOpciones ? [idGrupoOpciones] : []));
+  const opciones = opcionesDeGrupos(idCompania);
+  return grupos.map((grupo) => ({ ...grupo, opciones: opciones.get(grupo.idGrupoOpciones) || [] }));
+}
+
+// Va antes de registrarCatalogo para que el listado incluya las opciones de cada grupo.
+app.get('/api/menu/grupos', (req, res) => {
+  res.json(listarGrupos(companiaId(req), { incluirInactivos: req.query.incluirInactivas === '1' }));
+});
+
+registrarCatalogo({
+  ruta: '/api/menu/grupos',
+  tabla: 'grupos_opciones',
+  id: 'idGrupoOpciones',
+  campoActivo: 'activo',
+  etiqueta: 'un grupo de opciones',
+  usos: [{ campo: 'cantidadProductos', sql: 'SELECT COUNT(*) FROM productos_menu_grupos pg WHERE pg.idGrupoOpciones = @id' }],
+  columnasCalculadas: [{ campo: 'cantidadOpciones', sql: 'SELECT COUNT(*) FROM grupos_opciones_items gi WHERE gi.idGrupoOpciones = @id' }],
+  camposExtra: { tipo: (valor) => enumValido(valor, TIPOS_GRUPO, 'El tipo de grupo') },
+  validar: (registro, _idCompania, actual) => {
+    if (!registro.tipo) throw httpError(400, 'El tipo de grupo es obligatorio');
+    if (actual && actual.tipo !== registro.tipo && Number(actual.cantidadOpciones) > 0) {
+      throw httpError(400, 'No se puede cambiar el tipo de un grupo que ya tiene opciones');
+    }
+  }
+});
+
+// Una opcion es compatible con un grupo SELECCION si no es una adicion pura, y con un grupo
+// ADICIONES si tiene producto para cobrarse (D-03, D-12).
+function motivoOpcionIncompatible(tipoGrupo, opcion) {
+  if (tipoGrupo === 'SELECCION' && opcion.tipo === 'ADICION') return `"${opcion.nombre}" es una adicion y no puede ir en un grupo de seleccion`;
+  if (tipoGrupo === 'ADICIONES' && !opcion.idProducto) return `"${opcion.nombre}" no tiene producto enlazado, asi que no puede cobrarse como adicion`;
+  return null;
+}
+
+app.put('/api/menu/grupos/:id/opciones', (req, res) => {
+  const idCompania = companiaId(req);
+  const grupo = db.prepare('SELECT * FROM grupos_opciones WHERE idCompania = ? AND idGrupoOpciones = ?').get(idCompania, req.params.id);
+  if (!grupo) throw httpError(404, 'No se encontro el grupo de opciones');
+  if (!Array.isArray(req.body.idOpciones)) throw httpError(400, 'Envia la lista de opciones del grupo');
+  const ids = req.body.idOpciones.map((valor) => numeric(valor, -1));
+  if (new Set(ids).size !== ids.length) throw httpError(400, 'Hay opciones repetidas en el grupo');
+  const leerOpcion = db.prepare('SELECT * FROM opciones_menu WHERE idCompania = ? AND idOpcion = ?');
+  for (const idOpcion of ids) {
+    const opcion = leerOpcion.get(idCompania, idOpcion);
+    if (!opcion) throw httpError(400, 'Una de las opciones no existe en esta compania');
+    const motivo = motivoOpcionIncompatible(grupo.tipo, opcion);
+    if (motivo) throw httpError(400, motivo, { code: 'OPCION_INCOMPATIBLE', idOpcion });
+  }
+  db.transaction(() => {
+    db.prepare('DELETE FROM grupos_opciones_items WHERE idGrupoOpciones = ?').run(grupo.idGrupoOpciones);
+    const insertar = db.prepare('INSERT INTO grupos_opciones_items (idGrupoOpciones, idOpcion, idCompania, orden) VALUES (?, ?, ?, ?)');
+    ids.forEach((idOpcion, indice) => insertar.run(grupo.idGrupoOpciones, idOpcion, idCompania, indice));
+  })();
+  res.json(listarGrupos(idCompania, { incluirInactivos: true, idGrupoOpciones: grupo.idGrupoOpciones })[0]);
+});
+
+// --- Productos del menu (RF-02, RF-05, RF-06, RF-07, D-04, D-05) ---
+
+function leerProductoMenu(idCompania, idProductoMenu) {
+  const producto = db.prepare(`
+    SELECT pm.*, c.nombre AS categoria, c.activa AS categoriaActiva
+    FROM productos_menu pm
+    JOIN categorias_menu c ON c.idCategoriaMenu = pm.idCategoriaMenu
+    WHERE pm.idCompania = ? AND pm.idProductoMenu = ?
+  `).get(idCompania, idProductoMenu);
+  if (!producto) return null;
+  const variantes = db.prepare(`
+    SELECT v.idVariante, v.nombreCorto, v.idProducto, v.orden, v.agotado, p.descripcion AS producto, p.precioVenta AS precio
+    FROM variantes_producto_menu v
+    LEFT JOIN productos p ON p.idProducto = v.idProducto
+    WHERE v.idProductoMenu = ?
+    ORDER BY v.orden, v.idVariante
+  `).all(idProductoMenu);
+  const excepciones = db.prepare(`
+    SELECT e.idProductoMenuGrupo, e.idVariante, e.incluidas, e.minimo
+    FROM productos_menu_grupo_variantes e
+    JOIN productos_menu_grupos pg ON pg.idProductoMenuGrupo = e.idProductoMenuGrupo
+    WHERE pg.idProductoMenu = ?
+  `).all(idProductoMenu);
+  const grupos = db.prepare(`
+    SELECT pg.idProductoMenuGrupo, pg.idGrupoOpciones, g.nombre, g.tipo, g.activo AS grupoActivo,
+           pg.orden, pg.incluidas, pg.minimo, pg.permiteRepetir
+    FROM productos_menu_grupos pg
+    JOIN grupos_opciones g ON g.idGrupoOpciones = pg.idGrupoOpciones
+    WHERE pg.idProductoMenu = ?
+    ORDER BY pg.orden, pg.idProductoMenuGrupo
+  `).all(idProductoMenu).map((grupo) => ({
+    ...grupo,
+    excepciones: excepciones
+      .filter((excepcion) => excepcion.idProductoMenuGrupo === grupo.idProductoMenuGrupo)
+      .map(({ idVariante, incluidas, minimo }) => ({ idVariante, incluidas, minimo }))
+  }));
+  const receta = db.prepare(`
+    SELECT r.idOpcion, o.nombre, o.tipo, o.activo, o.agotado, r.removible, r.orden
+    FROM recetas_producto_menu r
+    JOIN opciones_menu o ON o.idOpcion = r.idOpcion
+    WHERE r.idProductoMenu = ?
+    ORDER BY r.orden, o.nombre COLLATE NOCASE
+  `).all(idProductoMenu);
+  return {
+    ...producto,
+    completo: variantes.length > 0 && variantes.every((variante) => variante.idProducto),
+    variantes,
+    grupos,
+    receta
+  };
+}
+
+// Valida el arbol completo de un producto del menu y lo devuelve normalizado (design 004 §6.1).
+function validarArbolProductoMenu(idCompania, cuerpo, actual) {
+  const nombre = String(cuerpo.nombre ?? '').trim();
+  if (!nombre) throw httpError(400, 'El nombre del producto es obligatorio');
+
+  const categoria = db.prepare('SELECT idCategoriaMenu, activa FROM categorias_menu WHERE idCompania = ? AND idCategoriaMenu = ?')
+    .get(idCompania, numeric(cuerpo.idCategoriaMenu, -1));
+  if (!categoria) throw httpError(400, 'Elige una categoria de esta compania');
+  if (!categoria.activa && categoria.idCategoriaMenu !== actual?.idCategoriaMenu) throw httpError(400, 'La categoria esta inactiva');
+
+  const variantesEntrada = Array.isArray(cuerpo.variantes) ? cuerpo.variantes : [];
+  if (!variantesEntrada.length) throw httpError(400, 'Agrega al menos un tamano o variante');
+  const variantesActuales = new Map((actual?.variantes || []).map((variante) => [variante.idVariante, variante]));
+  const nombresCortos = new Set();
+  const productosUsados = new Set();
+  const variantes = variantesEntrada.map((entrada, indice) => {
+    const idVariante = entrada.idVariante ? numeric(entrada.idVariante, -1) : null;
+    const previa = idVariante ? variantesActuales.get(idVariante) : null;
+    if (idVariante && !previa) throw httpError(400, 'Un tamano no pertenece a este producto');
+    const nombreCorto = String(entrada.nombreCorto ?? '').trim();
+    if (variantesEntrada.length > 1 && !nombreCorto) throw httpError(400, `Ponle nombre al tamano ${indice + 1} (por ejemplo "16 oz")`);
+    const claveNombre = nombreCorto.toLowerCase();
+    if (nombreCorto && nombresCortos.has(claveNombre)) throw httpError(400, `El tamano "${nombreCorto}" esta repetido`);
+    nombresCortos.add(claveNombre);
+    const idProducto = productoDeCompania(idCompania, entrada.idProducto);
+    // Solo un tamano que ya estaba sin enlazar (copia, D-09) puede seguir sin producto.
+    if (!idProducto && !(previa && previa.idProducto === null)) {
+      throw httpError(400, `Elige el producto del tamano ${nombreCorto || indice + 1}`);
+    }
+    if (idProducto && productosUsados.has(idProducto)) throw httpError(400, 'Un mismo producto esta enlazado a dos tamanos');
+    if (idProducto) productosUsados.add(idProducto);
+    return {
+      idVariante,
+      nombreCorto,
+      idProducto,
+      orden: indice,
+      agotado: entrada.agotado !== undefined ? booleano01(entrada.agotado) : (previa?.agotado ?? 0)
+    };
+  });
+
+  const resolverVariante = (excepcion) => {
+    if (excepcion.idVariante) {
+      const idVariante = numeric(excepcion.idVariante, -1);
+      const indice = variantes.findIndex((variante) => variante.idVariante === idVariante);
+      if (indice < 0) throw httpError(400, 'Una regla por tamano apunta a un tamano que no esta en el producto');
+      return indice;
+    }
+    const indice = numeric(excepcion.indiceVariante, -1);
+    if (!Number.isInteger(indice) || indice < 0 || indice >= variantes.length) throw httpError(400, 'Una regla por tamano apunta a un tamano inexistente');
+    return indice;
+  };
+
+  const gruposActuales = new Set((actual?.grupos || []).map((grupo) => grupo.idGrupoOpciones));
+  const gruposUsados = new Set();
+  const leerGrupo = db.prepare('SELECT idGrupoOpciones, nombre, tipo, activo FROM grupos_opciones WHERE idCompania = ? AND idGrupoOpciones = ?');
+  const grupos = (Array.isArray(cuerpo.grupos) ? cuerpo.grupos : []).map((entrada, indice) => {
+    const grupo = leerGrupo.get(idCompania, numeric(entrada.idGrupoOpciones, -1));
+    if (!grupo) throw httpError(400, 'Uno de los grupos no existe en esta compania');
+    if (!grupo.activo && !gruposActuales.has(grupo.idGrupoOpciones)) throw httpError(400, `El grupo "${grupo.nombre}" esta inactivo`);
+    if (gruposUsados.has(grupo.idGrupoOpciones)) throw httpError(400, `El grupo "${grupo.nombre}" esta repetido`);
+    gruposUsados.add(grupo.idGrupoOpciones);
+    if (grupo.tipo === 'ADICIONES') {
+      return { idGrupoOpciones: grupo.idGrupoOpciones, orden: indice, incluidas: 0, minimo: 0, permiteRepetir: 0, excepciones: [] };
+    }
+    const regla = (fuente, etiqueta) => {
+      const incluidas = enteroNoNegativo(fuente.incluidas, `Las incluidas de "${grupo.nombre}"${etiqueta}`);
+      const minimo = enteroNoNegativo(fuente.minimo ?? 0, `El minimo de "${grupo.nombre}"${etiqueta}`);
+      if (incluidas < 1) throw httpError(400, `"${grupo.nombre}"${etiqueta} debe incluir al menos 1 opcion`);
+      if (minimo > incluidas) throw httpError(400, `En "${grupo.nombre}"${etiqueta} el minimo no puede ser mayor que las incluidas`);
+      return { incluidas, minimo };
+    };
+    const general = regla(entrada, '');
+    const indicesUsados = new Set();
+    const excepciones = [];
+    for (const excepcion of Array.isArray(entrada.excepciones) ? entrada.excepciones : []) {
+      const indiceVariante = resolverVariante(excepcion);
+      if (indicesUsados.has(indiceVariante)) throw httpError(400, `"${grupo.nombre}" tiene dos reglas para el mismo tamano`);
+      indicesUsados.add(indiceVariante);
+      const especifica = regla(excepcion, ` en ${variantes[indiceVariante].nombreCorto || 'el tamano'}`);
+      if (especifica.incluidas === general.incluidas && especifica.minimo === general.minimo) continue;
+      excepciones.push({ indiceVariante, ...especifica });
+    }
+    return {
+      idGrupoOpciones: grupo.idGrupoOpciones,
+      orden: indice,
+      ...general,
+      permiteRepetir: booleano01(entrada.permiteRepetir),
+      excepciones
+    };
+  });
+
+  const recetaActual = new Set((actual?.receta || []).map((ingrediente) => ingrediente.idOpcion));
+  const ingredientesUsados = new Set();
+  const leerOpcion = db.prepare('SELECT idOpcion, nombre, tipo, activo FROM opciones_menu WHERE idCompania = ? AND idOpcion = ?');
+  const receta = (Array.isArray(cuerpo.receta) ? cuerpo.receta : []).map((entrada, indice) => {
+    const opcion = leerOpcion.get(idCompania, numeric(entrada.idOpcion, -1));
+    if (!opcion) throw httpError(400, 'Uno de los ingredientes no existe en esta compania');
+    if (opcion.tipo === 'ADICION') throw httpError(400, `"${opcion.nombre}" es una adicion y no puede ir en la receta base`);
+    if (!opcion.activo && !recetaActual.has(opcion.idOpcion)) throw httpError(400, `"${opcion.nombre}" esta inactivo`);
+    if (ingredientesUsados.has(opcion.idOpcion)) throw httpError(400, `"${opcion.nombre}" esta repetido en la receta`);
+    ingredientesUsados.add(opcion.idOpcion);
+    return { idOpcion: opcion.idOpcion, removible: entrada.removible === undefined ? 1 : booleano01(entrada.removible), orden: indice };
+  });
+
+  const orden = cuerpo.orden !== undefined && cuerpo.orden !== null
+    ? enteroNoNegativo(cuerpo.orden, 'El orden')
+    : (actual && actual.idCategoriaMenu === categoria.idCategoriaMenu
+      ? actual.orden
+      : db.prepare('SELECT COALESCE(MAX(orden) + 1, 0) AS siguiente FROM productos_menu WHERE idCompania = ? AND idCategoriaMenu = ?').get(idCompania, categoria.idCategoriaMenu).siguiente);
+
+  return {
+    nombre,
+    idCategoriaMenu: categoria.idCategoriaMenu,
+    descripcion: String(cuerpo.descripcion ?? '').trim(),
+    orden,
+    activo: cuerpo.activo === undefined ? (actual ? actual.activo : 1) : booleano01(cuerpo.activo),
+    variantes,
+    grupos,
+    receta
+  };
+}
+
+// Guarda el arbol normalizado. Las variantes conservan su id (D-05); grupos, reglas y receta se reemplazan.
+// Debe llamarse dentro de una transaccion.
+function guardarArbolProductoMenu(idCompania, idProductoMenu, arbol) {
+  let id = idProductoMenu;
+  try {
+    if (id) {
+      db.prepare(`
+        UPDATE productos_menu SET idCategoriaMenu = ?, nombre = ?, descripcion = ?, orden = ?, activo = ?
+        WHERE idCompania = ? AND idProductoMenu = ?
+      `).run(arbol.idCategoriaMenu, arbol.nombre, arbol.descripcion, arbol.orden, arbol.activo, idCompania, id);
+    } else {
+      id = db.prepare(`
+        INSERT INTO productos_menu (idCompania, idCategoriaMenu, nombre, descripcion, orden, activo, fechaRegistro)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(idCompania, arbol.idCategoriaMenu, arbol.nombre, arbol.descripcion, arbol.orden, arbol.activo, nowSql()).lastInsertRowid;
+    }
+  } catch (err) {
+    if (esErrorUnico(err)) throw httpError(409, `Ya existe un producto del menu con el nombre "${arbol.nombre}"`, { code: 'NOMBRE_DUPLICADO' });
+    throw err;
+  }
+
+  db.prepare('DELETE FROM productos_menu_grupos WHERE idProductoMenu = ?').run(id);
+  db.prepare('DELETE FROM recetas_producto_menu WHERE idProductoMenu = ?').run(id);
+
+  const conservadas = arbol.variantes.filter((variante) => variante.idVariante).map((variante) => variante.idVariante);
+  db.prepare(`DELETE FROM variantes_producto_menu WHERE idProductoMenu = ? ${conservadas.length ? `AND idVariante NOT IN (${conservadas.map(() => '?').join(',')})` : ''}`)
+    .run(id, ...conservadas);
+  // Se liberan los productos antes de reasignarlos para no chocar con el indice unico al intercambiarlos.
+  db.prepare('UPDATE variantes_producto_menu SET idProducto = NULL WHERE idProductoMenu = ?').run(id);
+  const actualizarVariante = db.prepare('UPDATE variantes_producto_menu SET nombreCorto = ?, idProducto = ?, orden = ?, agotado = ? WHERE idVariante = ?');
+  const insertarVariante = db.prepare(`
+    INSERT INTO variantes_producto_menu (idCompania, idProductoMenu, idProducto, nombreCorto, orden, agotado)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+  const idsVariantes = arbol.variantes.map((variante) => {
+    if (variante.idVariante) {
+      actualizarVariante.run(variante.nombreCorto, variante.idProducto, variante.orden, variante.agotado, variante.idVariante);
+      return variante.idVariante;
+    }
+    return insertarVariante.run(idCompania, id, variante.idProducto, variante.nombreCorto, variante.orden, variante.agotado).lastInsertRowid;
+  });
+
+  const insertarGrupo = db.prepare(`
+    INSERT INTO productos_menu_grupos (idCompania, idProductoMenu, idGrupoOpciones, orden, incluidas, minimo, permiteRepetir)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insertarExcepcion = db.prepare(`
+    INSERT INTO productos_menu_grupo_variantes (idProductoMenuGrupo, idVariante, idCompania, incluidas, minimo)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+  for (const grupo of arbol.grupos) {
+    const idProductoMenuGrupo = insertarGrupo.run(
+      idCompania, id, grupo.idGrupoOpciones, grupo.orden, grupo.incluidas, grupo.minimo, grupo.permiteRepetir
+    ).lastInsertRowid;
+    for (const excepcion of grupo.excepciones) {
+      insertarExcepcion.run(idProductoMenuGrupo, idsVariantes[excepcion.indiceVariante], idCompania, excepcion.incluidas, excepcion.minimo);
+    }
+  }
+
+  const insertarIngrediente = db.prepare('INSERT INTO recetas_producto_menu (idProductoMenu, idOpcion, idCompania, removible, orden) VALUES (?, ?, ?, ?, ?)');
+  for (const ingrediente of arbol.receta) insertarIngrediente.run(id, ingrediente.idOpcion, idCompania, ingrediente.removible, ingrediente.orden);
+  return id;
+}
+
+// Precio "desde": el menor entre los tamanos enlazados no agotados (o entre todos si todos estan agotados).
+function precioDesde(variantes) {
+  const enlazadas = variantes.filter((variante) => variante.idProducto && variante.precio !== null && variante.precio !== undefined);
+  const disponibles = enlazadas.filter((variante) => !variante.agotado);
+  const base = disponibles.length ? disponibles : enlazadas;
+  return base.length ? Math.min(...base.map((variante) => Number(variante.precio))) : null;
+}
+
+app.get('/api/menu/productos', (req, res) => {
+  const idCompania = companiaId(req);
+  const filtros = [];
+  const params = [idCompania];
+  if (req.query.incluirInactivos !== '1') filtros.push('AND pm.activo = 1');
+  if (req.query.idCategoriaMenu) {
+    filtros.push('AND pm.idCategoriaMenu = ?');
+    params.push(numeric(req.query.idCategoriaMenu, -1));
+  }
+  const productos = db.prepare(`
+    SELECT pm.*, c.nombre AS categoria, c.color, c.icono, c.orden AS ordenCategoria, c.activa AS categoriaActiva
+    FROM productos_menu pm
+    JOIN categorias_menu c ON c.idCategoriaMenu = pm.idCategoriaMenu
+    WHERE pm.idCompania = ? ${filtros.join(' ')}
+    ORDER BY c.orden, c.nombre COLLATE NOCASE, pm.orden, pm.nombre COLLATE NOCASE
+  `).all(...params);
+  const variantes = db.prepare(`
+    SELECT v.idProductoMenu, v.idVariante, v.nombreCorto, v.idProducto, v.agotado, p.precioVenta AS precio
+    FROM variantes_producto_menu v
+    LEFT JOIN productos p ON p.idProducto = v.idProducto
+    WHERE v.idCompania = ?
+    ORDER BY v.orden
+  `).all(idCompania);
+  const cantidadGrupos = new Map(db.prepare(`
+    SELECT idProductoMenu, COUNT(*) AS n FROM productos_menu_grupos WHERE idCompania = ? GROUP BY idProductoMenu
+  `).all(idCompania).map((fila) => [fila.idProductoMenu, fila.n]));
+  res.json(productos.map((producto) => {
+    const propias = variantes.filter((variante) => variante.idProductoMenu === producto.idProductoMenu);
+    return {
+      ...producto,
+      cantidadVariantes: propias.length,
+      cantidadGrupos: cantidadGrupos.get(producto.idProductoMenu) || 0,
+      variantes: propias.map(({ idProductoMenu, ...variante }) => variante),
+      precioDesde: precioDesde(propias),
+      completo: propias.length > 0 && propias.every((variante) => variante.idProducto)
+    };
+  }));
+});
+
+app.put('/api/menu/productos/orden', (req, res) => {
+  const idCompania = companiaId(req);
+  const idCategoriaMenu = numeric(req.body.idCategoriaMenu, -1);
+  reordenar({
+    tabla: 'productos_menu', id: 'idProductoMenu', idCompania, ids: req.body.ids,
+    filtroSql: 'AND idCategoriaMenu = ?', filtroParams: [idCategoriaMenu]
+  });
+  res.json(db.prepare('SELECT * FROM productos_menu WHERE idCompania = ? AND idCategoriaMenu = ? ORDER BY orden').all(idCompania, idCategoriaMenu));
+});
+
+// Productos simples en lote (D-11): un producto del menu por cada producto existente, con un solo tamano.
+app.post('/api/menu/productos/desde-productos', (req, res) => {
+  const idCompania = companiaId(req);
+  if (!Array.isArray(req.body.idProductos) || !req.body.idProductos.length) throw httpError(400, 'Selecciona al menos un producto');
+  const categoria = db.prepare('SELECT idCategoriaMenu, activa FROM categorias_menu WHERE idCompania = ? AND idCategoriaMenu = ?')
+    .get(idCompania, numeric(req.body.idCategoriaMenu, -1));
+  if (!categoria || !categoria.activa) throw httpError(400, 'Elige una categoria activa de esta compania');
+  const creados = [];
+  const omitidos = [];
+  db.transaction(() => {
+    for (const valor of [...new Set(req.body.idProductos.map((item) => numeric(item, -1)))]) {
+      const producto = db.prepare('SELECT idProducto, descripcion FROM productos WHERE idCompania = ? AND idProducto = ?').get(idCompania, valor);
+      if (!producto) {
+        omitidos.push({ idProducto: valor, motivo: 'El producto no existe en esta compania' });
+        continue;
+      }
+      const nombre = producto.descripcion.trim().replace(/\s+/g, ' ');
+      const existente = db.prepare('SELECT idProductoMenu FROM productos_menu WHERE idCompania = ? AND nombre = ? COLLATE NOCASE').get(idCompania, nombre);
+      if (existente) {
+        omitidos.push({ idProducto: valor, motivo: `Ya existe un producto del menu llamado "${nombre}"` });
+        continue;
+      }
+      const arbol = validarArbolProductoMenu(idCompania, {
+        nombre, idCategoriaMenu: categoria.idCategoriaMenu, variantes: [{ nombreCorto: '', idProducto: producto.idProducto }]
+      }, null);
+      creados.push({ idProductoMenu: guardarArbolProductoMenu(idCompania, null, arbol), nombre });
+    }
+  })();
+  res.status(201).json({ creados, omitidos });
+});
+
+app.get('/api/menu/productos/:id', (req, res) => {
+  const producto = leerProductoMenu(companiaId(req), numeric(req.params.id, -1));
+  if (!producto) throw httpError(404, 'No se encontro el producto del menu');
+  res.json(producto);
+});
+
+app.post('/api/menu/productos', (req, res) => {
+  const idCompania = companiaId(req);
+  const arbol = validarArbolProductoMenu(idCompania, req.body, null);
+  const id = db.transaction(() => guardarArbolProductoMenu(idCompania, null, arbol))();
+  res.status(201).json(leerProductoMenu(idCompania, id));
+});
+
+app.put('/api/menu/productos/:id', (req, res) => {
+  const idCompania = companiaId(req);
+  const actual = leerProductoMenu(idCompania, numeric(req.params.id, -1));
+  if (!actual) throw httpError(404, 'No se encontro el producto del menu');
+  const arbol = validarArbolProductoMenu(idCompania, req.body, actual);
+  db.transaction(() => guardarArbolProductoMenu(idCompania, actual.idProductoMenu, arbol))();
+  res.json(leerProductoMenu(idCompania, actual.idProductoMenu));
+});
+
+app.delete('/api/menu/productos/:id', (req, res) => {
+  const idCompania = companiaId(req);
+  const resultado = db.prepare('DELETE FROM productos_menu WHERE idCompania = ? AND idProductoMenu = ?').run(idCompania, numeric(req.params.id, -1));
+  if (!resultado.changes) throw httpError(404, 'No se encontro el producto del menu');
+  res.status(204).end();
+});
+
+// Copiar (D-09): mismos grupos, reglas, excepciones y receta; tamanos con el mismo nombre pero sin producto.
+app.post('/api/menu/productos/:id/copiar', (req, res) => {
+  const idCompania = companiaId(req);
+  const origen = leerProductoMenu(idCompania, numeric(req.params.id, -1));
+  if (!origen) throw httpError(404, 'No se encontro el producto del menu');
+  const nombre = String(req.body.nombre ?? '').trim();
+  if (!nombre) throw httpError(400, 'Escribe el nombre del producto nuevo');
+  let idCategoriaMenu = origen.idCategoriaMenu;
+  if (req.body.idCategoriaMenu) {
+    const categoria = db.prepare('SELECT idCategoriaMenu, activa FROM categorias_menu WHERE idCompania = ? AND idCategoriaMenu = ?')
+      .get(idCompania, numeric(req.body.idCategoriaMenu, -1));
+    if (!categoria || !categoria.activa) throw httpError(400, 'Elige una categoria activa de esta compania');
+    idCategoriaMenu = categoria.idCategoriaMenu;
+  }
+  const indicePorVariante = new Map(origen.variantes.map((variante, indice) => [variante.idVariante, indice]));
+  const arbol = {
+    nombre,
+    idCategoriaMenu,
+    descripcion: origen.descripcion,
+    orden: db.prepare('SELECT COALESCE(MAX(orden) + 1, 0) AS siguiente FROM productos_menu WHERE idCompania = ? AND idCategoriaMenu = ?').get(idCompania, idCategoriaMenu).siguiente,
+    activo: origen.activo,
+    variantes: origen.variantes.map((variante, indice) => ({ idVariante: null, nombreCorto: variante.nombreCorto, idProducto: null, orden: indice, agotado: 0 })),
+    grupos: origen.grupos.map((grupo, indice) => ({
+      idGrupoOpciones: grupo.idGrupoOpciones,
+      orden: indice,
+      incluidas: grupo.incluidas,
+      minimo: grupo.minimo,
+      permiteRepetir: grupo.permiteRepetir,
+      excepciones: grupo.excepciones.map((excepcion) => ({
+        indiceVariante: indicePorVariante.get(excepcion.idVariante), incluidas: excepcion.incluidas, minimo: excepcion.minimo
+      }))
+    })),
+    receta: origen.receta.map((ingrediente, indice) => ({ idOpcion: ingrediente.idOpcion, removible: ingrediente.removible, orden: indice }))
+  };
+  const id = db.transaction(() => guardarArbolProductoMenu(idCompania, null, arbol))();
+  res.status(201).json(leerProductoMenu(idCompania, id));
+});
+
+// Agotado de un tamano (RF-08, D-06).
+app.patch('/api/menu/variantes/:id/agotado', (req, res) => {
+  const idCompania = companiaId(req);
+  const resultado = db.prepare('UPDATE variantes_producto_menu SET agotado = ? WHERE idCompania = ? AND idVariante = ?')
+    .run(booleano01(req.body.agotado), idCompania, numeric(req.params.id, -1));
+  if (!resultado.changes) throw httpError(404, 'No se encontro el tamano');
+  res.json(db.prepare('SELECT * FROM variantes_producto_menu WHERE idVariante = ?').get(numeric(req.params.id, -1)));
+});
+
+// --- Carta resuelta (D-10): lo que vera el vendedor en la toma de pedido (001) y la vista previa (RF-10) ---
+
+function construirCarta(idCompania, { incluirAgotados = false } = {}) {
+  const visible = (registro) => incluirAgotados || !registro.agotado;
+  const categorias = db.prepare('SELECT idCategoriaMenu, nombre, color, icono FROM categorias_menu WHERE idCompania = ? AND activa = 1 ORDER BY orden, nombre COLLATE NOCASE').all(idCompania);
+  const productos = db.prepare('SELECT idProductoMenu, idCategoriaMenu, nombre, descripcion FROM productos_menu WHERE idCompania = ? AND activo = 1 ORDER BY orden, nombre COLLATE NOCASE').all(idCompania);
+  const variantes = db.prepare(`
+    SELECT v.idProductoMenu, v.idVariante, v.nombreCorto, v.idProducto, v.agotado, p.precioVenta AS precio, p.descripcion AS producto
+    FROM variantes_producto_menu v LEFT JOIN productos p ON p.idProducto = v.idProducto
+    WHERE v.idCompania = ? ORDER BY v.orden, v.idVariante
+  `).all(idCompania);
+  const asignaciones = db.prepare(`
+    SELECT pg.idProductoMenuGrupo, pg.idProductoMenu, pg.idGrupoOpciones, pg.incluidas, pg.minimo, pg.permiteRepetir, g.nombre, g.tipo
+    FROM productos_menu_grupos pg JOIN grupos_opciones g ON g.idGrupoOpciones = pg.idGrupoOpciones
+    WHERE pg.idCompania = ? AND g.activo = 1 ORDER BY pg.orden, pg.idProductoMenuGrupo
+  `).all(idCompania);
+  const excepciones = db.prepare('SELECT idProductoMenuGrupo, idVariante, incluidas, minimo FROM productos_menu_grupo_variantes WHERE idCompania = ?').all(idCompania);
+  const opcionesGrupo = opcionesDeGrupos(idCompania);
+  const recetas = db.prepare(`
+    SELECT r.idProductoMenu, r.idOpcion, o.nombre, r.removible, o.agotado
+    FROM recetas_producto_menu r JOIN opciones_menu o ON o.idOpcion = r.idOpcion
+    WHERE r.idCompania = ? AND o.activo = 1 ORDER BY r.orden, o.nombre COLLATE NOCASE
+  `).all(idCompania);
+
+  const armarProducto = (producto) => {
+    const todas = variantes.filter((variante) => variante.idProductoMenu === producto.idProductoMenu);
+    if (!todas.length || todas.some((variante) => !variante.idProducto)) return null; // incompleto (D-09)
+    const ofrecidas = todas.filter(visible);
+    if (!ofrecidas.length) return null;
+    const pasos = [];
+    if (ofrecidas.length > 1) pasos.push({ tipo: 'VARIANTE' });
+    const propias = asignaciones.filter((asignacion) => asignacion.idProductoMenu === producto.idProductoMenu);
+    for (const asignacion of propias.filter((item) => item.tipo === 'SELECCION')) {
+      const opciones = (opcionesGrupo.get(asignacion.idGrupoOpciones) || [])
+        .filter((opcion) => opcion.activo && visible(opcion))
+        .map(({ idOpcion, nombre, sabor, agotado }) => ({ idOpcion, nombre, sabor, agotado }));
+      if (!opciones.length) continue;
+      const reglas = {};
+      for (const variante of ofrecidas) {
+        const excepcion = excepciones.find((item) => item.idProductoMenuGrupo === asignacion.idProductoMenuGrupo && item.idVariante === variante.idVariante);
+        reglas[variante.idVariante] = excepcion
+          ? { incluidas: excepcion.incluidas, minimo: excepcion.minimo }
+          : { incluidas: asignacion.incluidas, minimo: asignacion.minimo };
+      }
+      pasos.push({
+        tipo: 'SELECCION', idGrupoOpciones: asignacion.idGrupoOpciones, nombre: asignacion.nombre,
+        permiteRepetir: Boolean(asignacion.permiteRepetir), reglas, opciones
+      });
+    }
+    const ingredientes = recetas
+      .filter((ingrediente) => ingrediente.idProductoMenu === producto.idProductoMenu)
+      .map(({ idOpcion, nombre, removible, agotado }) => ({ idOpcion, nombre, removible: Boolean(removible), agotado }));
+    if (ingredientes.some((ingrediente) => ingrediente.removible)) pasos.push({ tipo: 'RECETA', ingredientes });
+    const gruposAdiciones = propias.filter((item) => item.tipo === 'ADICIONES').map((asignacion) => ({
+      idGrupoOpciones: asignacion.idGrupoOpciones,
+      nombre: asignacion.nombre,
+      opciones: (opcionesGrupo.get(asignacion.idGrupoOpciones) || [])
+        .filter((opcion) => opcion.activo && opcion.idProducto && visible(opcion))
+        .map(({ idOpcion, nombre, tipo, sabor, idProducto, precio, agotado }) => ({ idOpcion, nombre, tipo, sabor, idProducto, precio, agotado }))
+    })).filter((grupo) => grupo.opciones.length);
+    if (gruposAdiciones.length) pasos.push({ tipo: 'ADICIONES', grupos: gruposAdiciones });
+    return {
+      idProductoMenu: producto.idProductoMenu,
+      nombre: producto.nombre,
+      descripcion: producto.descripcion,
+      precioDesde: precioDesde(ofrecidas),
+      simple: pasos.length === 0,
+      variantes: ofrecidas.map(({ idVariante, nombreCorto, idProducto, producto: descripcion, precio, agotado }) => ({
+        idVariante, nombreCorto, idProducto, producto: descripcion, precio, agotado
+      })),
+      ingredientes,
+      pasos
+    };
+  };
+
+  return {
+    categorias: categorias.map((categoria) => ({
+      ...categoria,
+      productos: productos
+        .filter((producto) => producto.idCategoriaMenu === categoria.idCategoriaMenu)
+        .map(armarProducto)
+        .filter(Boolean)
+    })).filter((categoria) => categoria.productos.length)
+  };
+}
+
+app.get('/api/menu/carta', (req, res) => {
+  res.json(construirCarta(companiaId(req), { incluirAgotados: req.query.incluirAgotados === '1' }));
+});
+
 app.get('/api/companias', (req, res) => {
   res.json(db.prepare('SELECT * FROM companias WHERE activa = 1 ORDER BY nombre').all());
 });
@@ -587,6 +1313,20 @@ app.put('/api/productos/:id', (req, res) => {
 });
 
 app.delete('/api/productos/:id', (req, res) => {
+  // Feature 004 (D-07): un producto enlazado al menu no se puede eliminar.
+  const variantes = db.prepare(`
+    SELECT pm.nombre || CASE WHEN v.nombreCorto <> '' THEN ' · ' || v.nombreCorto ELSE '' END AS nombre
+    FROM variantes_producto_menu v JOIN productos_menu pm ON pm.idProductoMenu = v.idProductoMenu
+    WHERE v.idCompania = ? AND v.idProducto = ?
+  `).all(companiaId(req), numeric(req.params.id, -1)).map((fila) => fila.nombre);
+  const opciones = db.prepare('SELECT nombre FROM opciones_menu WHERE idCompania = ? AND idProducto = ?')
+    .all(companiaId(req), numeric(req.params.id, -1)).map((fila) => fila.nombre);
+  if (variantes.length || opciones.length) {
+    const usos = [...variantes, ...opciones.map((nombre) => `opcion ${nombre}`)];
+    throw httpError(409, `No se puede eliminar: el producto esta en el menu (${usos.join(', ')}). Quitalo del menu primero.`, {
+      code: 'EN_MENU', variantes, opciones
+    });
+  }
   db.prepare('DELETE FROM productos WHERE idCompania = ? AND idProducto = ?').run(companiaId(req), req.params.id);
   res.status(204).end();
 });

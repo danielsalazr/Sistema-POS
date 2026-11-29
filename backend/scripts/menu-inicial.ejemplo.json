@@ -1,0 +1,66 @@
+{
+  "_comentario": "Ejemplo del formato para scripts/cargar-menu-inicial.js. Los nombres de productos deben coincidir con Productos. Reemplazar con el menu real.",
+  "categorias": [
+    { "nombre": "Fresas", "color": "#e91e63", "icono": "mdi-fruit-cherries" },
+    { "nombre": "Crepes de dulce", "color": "#795548", "icono": "mdi-cupcake" },
+    { "nombre": "Crepes de sal", "color": "#ff9800", "icono": "mdi-food" },
+    { "nombre": "Burritos", "color": "#4caf50", "icono": "mdi-taco" },
+    { "nombre": "Sodas", "color": "#009688", "icono": "mdi-glass-cocktail" },
+    { "nombre": "Bebidas", "color": "#2196f3", "icono": "mdi-cup" }
+  ],
+  "opciones": [
+    { "nombre": "Kiwi", "tipo": "TOPPING", "sabor": "DULCE", "producto": "Topping adicional" },
+    { "nombre": "Durazno", "tipo": "TOPPING", "sabor": "DULCE", "producto": "Topping adicional" },
+    { "nombre": "Brownie", "tipo": "TOPPING", "sabor": "DULCE", "producto": "Topping adicional" },
+    { "nombre": "Mora", "tipo": "SALSA", "sabor": "DULCE", "producto": "Salsa Adicional" },
+    { "nombre": "Arequipe", "tipo": "SALSA", "sabor": "DULCE", "producto": "Salsa Adicional" },
+    { "nombre": "Helado de vainilla", "tipo": "ADICION", "sabor": "DULCE", "producto": "Bola helado vainilla" },
+    { "nombre": "Nutella", "tipo": "ADICION", "sabor": "DULCE", "precio": 3000, "linea": "Adiciones - Dulces" },
+    { "nombre": "Tocineta", "tipo": "ADICION", "sabor": "SALADA", "precio": 3000, "linea": "Adiciones - Saladas" },
+    { "nombre": "Jamon", "tipo": "INGREDIENTE", "sabor": "SALADA" },
+    { "nombre": "Queso", "tipo": "INGREDIENTE", "sabor": "SALADA" },
+    { "nombre": "Cebolla", "tipo": "INGREDIENTE", "sabor": "SALADA" },
+    { "nombre": "Lechuga", "tipo": "INGREDIENTE", "sabor": "SALADA" }
+  ],
+  "grupos": [
+    { "nombre": "Toppings estandar", "tipo": "SELECCION", "opciones": ["Kiwi", "Durazno"] },
+    { "nombre": "Toppings premium", "tipo": "SELECCION", "opciones": ["Brownie"] },
+    { "nombre": "Salsas", "tipo": "SELECCION", "opciones": ["Mora", "Arequipe"] },
+    { "nombre": "Adiciones dulces", "tipo": "ADICIONES", "opciones": ["Nutella", "Helado de vainilla", "Kiwi", "Durazno", "Brownie", "Mora", "Arequipe"] },
+    { "nombre": "Adiciones saladas", "tipo": "ADICIONES", "opciones": ["Tocineta"] }
+  ],
+  "productos": [
+    {
+      "nombre": "Fresas con crema",
+      "categoria": "Fresas",
+      "variantes": [
+        { "nombreCorto": "7 oz", "producto": "Fresas con crema 7onzas" },
+        { "nombreCorto": "12 oz", "producto": "Fresas con crema 12 oz" },
+        { "nombreCorto": "16 oz", "producto": "Fresas con crema 16oz" },
+        { "nombreCorto": "24 oz", "producto": "Fresas con crema 24 Oz" }
+      ],
+      "grupos": [
+        { "grupo": "Toppings estandar", "incluidas": 1, "minimo": 1 },
+        { "grupo": "Toppings premium", "incluidas": 1, "minimo": 1 },
+        { "grupo": "Salsas", "incluidas": 1, "minimo": 1, "porTamano": { "24 oz": { "incluidas": 2, "minimo": 2 } } }
+      ],
+      "adiciones": ["Adiciones dulces"]
+    },
+    {
+      "nombre": "Crepe Colombiano",
+      "categoria": "Crepes de sal",
+      "variantes": [{ "producto": "Crepé Colombiano" }],
+      "receta": ["Jamon", { "ingrediente": "Queso", "removible": false }, "Cebolla"],
+      "adiciones": ["Adiciones saladas"]
+    },
+    {
+      "nombre": "Burrito Pollo",
+      "categoria": "Burritos",
+      "variantes": [{ "producto": "Burrito Pollo" }],
+      "receta": ["Lechuga", "Cebolla", { "ingrediente": "Queso", "removible": false }],
+      "adiciones": ["Adiciones saladas"]
+    },
+    { "nombre": "Coca cola 400 ml", "categoria": "Bebidas", "variantes": [{ "producto": "Coca cola 400 ml" }] },
+    { "nombre": "Soda italiana", "categoria": "Sodas", "variantes": [{ "producto": "soda italiana" }] }
+  ]
+}

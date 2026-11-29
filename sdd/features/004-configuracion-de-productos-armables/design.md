@@ -336,7 +336,7 @@ Las `excepciones` de un producto nuevo o de variantes nuevas se envían con `idV
 }
 ```
 
-Reglas de armado: solo categorías activas con al menos un producto ofrecible; productos activos y completos (D-09); el paso `VARIANTE` solo si hay más de una variante; los grupos inactivos u opciones inactivas no aparecen; las agotadas no aparecen salvo con `incluirAgotados=1`; los pasos sin opciones o sin ingredientes removibles se omiten; `simple = true` si no queda ningún paso (001 RF-03, CA-16). `reglas` trae la regla efectiva por `idVariante` (D-04).
+Reglas de armado: solo categorías activas con al menos un producto ofrecible; productos activos y completos (D-09); el paso `VARIANTE` solo si hay más de una variante; los grupos inactivos u opciones inactivas no aparecen; las agotadas no aparecen salvo con `incluirAgotados=1`; los pasos sin opciones o sin ingredientes removibles se omiten; los ingredientes de la receta se listan siempre con su marca `agotado` (para que cocina sepa la receta completa), no se ocultan; `simple = true` si no queda ningún paso (001 RF-03, CA-16). `reglas` trae la regla efectiva por `idVariante` (D-04).
 
 ### 4.4 Cambio en ruta existente
 
@@ -469,7 +469,7 @@ Desde la vista **Menú**, marcar un agotado toma 2 toques (pestaña *Agotados* +
 
 ### 6.4 Producto completo
 
-`completo` = está activo, su categoría está activa y todas sus variantes tienen `idProducto`. Solo los completos entran en la carta.
+`completo` = tiene al menos un tamaño y todos tienen `idProducto` (es lo que marca "Incompleto" en la lista). La carta exige además que el producto y su categoría estén activos.
 
 ### 6.5 Carga inicial (P-06)
 
@@ -542,3 +542,4 @@ Rutas detrás del middleware de autenticación. Cualquier usuario puede configur
 | 2026-11-28 | Borrador inicial |
 | 2026-11-28 | Design aprobado por el usuario |
 | 2026-11-28 | D-12: toppings, salsas e ingredientes también pueden ser adiciones (producto enlazado opcional); `CHECK` de `opciones_menu` relajado; línea de adiciones elegible. Ajuste pedido y aprobado por el usuario junto con el plan. |
+| 2026-11-28 | Implementación: §6.4 aclara que `completo` solo mira los tamaños enlazados; §4.3 aclara que los ingredientes de la receta se listan con su marca de agotado. |

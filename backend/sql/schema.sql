@@ -268,3 +268,107 @@ CREATE TABLE IF NOT EXISTS comun (
 
 CREATE INDEX IF NOT EXISTS idVenta_indice ON productos_vendidos (idVenta);
 CREATE INDEX IF NOT EXISTS clave_permiso ON permisos (clave);
+
+-- Feature 004: configuracion del menu (categorias, productos con variantes, opciones, grupos y recetas).
+-- Solo tablas nuevas; las variantes y las adiciones se enlazan con productos existentes (design 004 D-01, D-12).
+CREATE TABLE IF NOT EXISTS categorias_menu (
+  idCategoriaMenu INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  idCompania INTEGER NOT NULL,
+  nombre TEXT NOT NULL,
+  color TEXT NOT NULL DEFAULT '#1976d2',
+  icono TEXT NOT NULL DEFAULT 'mdi-silverware-fork-knife',
+  orden INTEGER NOT NULL DEFAULT 0,
+  activa INTEGER NOT NULL DEFAULT 1,
+  fechaRegistro TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_categorias_menu_nombre ON categorias_menu (idCompania, nombre COLLATE NOCASE);
+
+CREATE TABLE IF NOT EXISTS productos_menu (
+  idProductoMenu INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  idCompania INTEGER NOT NULL,
+  idCategoriaMenu INTEGER NOT NULL REFERENCES categorias_menu (idCategoriaMenu) ON DELETE RESTRICT,
+  nombre TEXT NOT NULL,
+  descripcion TEXT NOT NULL DEFAULT '',
+  orden INTEGER NOT NULL DEFAULT 0,
+  activo INTEGER NOT NULL DEFAULT 1,
+  fechaRegistro TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_productos_menu_nombre ON productos_menu (idCompania, nombre COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS ix_productos_menu_categoria ON productos_menu (idCategoriaMenu);
+
+CREATE TABLE IF NOT EXISTS variantes_producto_menu (
+  idVariante INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  idCompania INTEGER NOT NULL,
+  idProductoMenu INTEGER NOT NULL REFERENCES productos_menu (idProductoMenu) ON DELETE CASCADE,
+  idProducto INTEGER REFERENCES productos (idProducto) ON DELETE RESTRICT,
+  nombreCorto TEXT NOT NULL DEFAULT '',
+  orden INTEGER NOT NULL DEFAULT 0,
+  agotado INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_variantes_producto ON variantes_producto_menu (idProductoMenu, idProducto);
+CREATE INDEX IF NOT EXISTS ix_variantes_producto ON variantes_producto_menu (idProducto);
+
+CREATE TABLE IF NOT EXISTS opciones_menu (
+  idOpcion INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  idCompania INTEGER NOT NULL,
+  nombre TEXT NOT NULL,
+  tipo TEXT NOT NULL CHECK (tipo IN ('INGREDIENTE', 'TOPPING', 'SALSA', 'ADICION')),
+  sabor TEXT NOT NULL CHECK (sabor IN ('DULCE', 'SALADA')),
+  idProducto INTEGER REFERENCES productos (idProducto) ON DELETE RESTRICT,
+  activo INTEGER NOT NULL DEFAULT 1,
+  agotado INTEGER NOT NULL DEFAULT 0,
+  fechaRegistro TEXT,
+  CHECK (tipo <> 'ADICION' OR idProducto IS NOT NULL)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_opciones_menu_nombre ON opciones_menu (idCompania, tipo, nombre COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS ix_opciones_producto ON opciones_menu (idProducto);
+
+CREATE TABLE IF NOT EXISTS grupos_opciones (
+  idGrupoOpciones INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  idCompania INTEGER NOT NULL,
+  nombre TEXT NOT NULL,
+  tipo TEXT NOT NULL CHECK (tipo IN ('SELECCION', 'ADICIONES')),
+  activo INTEGER NOT NULL DEFAULT 1,
+  fechaRegistro TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_grupos_opciones_nombre ON grupos_opciones (idCompania, nombre COLLATE NOCASE);
+
+CREATE TABLE IF NOT EXISTS grupos_opciones_items (
+  idGrupoOpciones INTEGER NOT NULL REFERENCES grupos_opciones (idGrupoOpciones) ON DELETE CASCADE,
+  idOpcion INTEGER NOT NULL REFERENCES opciones_menu (idOpcion) ON DELETE RESTRICT,
+  idCompania INTEGER NOT NULL,
+  orden INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (idGrupoOpciones, idOpcion)
+);
+CREATE INDEX IF NOT EXISTS ix_grupos_items_opcion ON grupos_opciones_items (idOpcion);
+
+CREATE TABLE IF NOT EXISTS productos_menu_grupos (
+  idProductoMenuGrupo INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  idCompania INTEGER NOT NULL,
+  idProductoMenu INTEGER NOT NULL REFERENCES productos_menu (idProductoMenu) ON DELETE CASCADE,
+  idGrupoOpciones INTEGER NOT NULL REFERENCES grupos_opciones (idGrupoOpciones) ON DELETE RESTRICT,
+  orden INTEGER NOT NULL DEFAULT 0,
+  incluidas INTEGER NOT NULL DEFAULT 0,
+  minimo INTEGER NOT NULL DEFAULT 0,
+  permiteRepetir INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_productos_menu_grupos ON productos_menu_grupos (idProductoMenu, idGrupoOpciones);
+
+CREATE TABLE IF NOT EXISTS productos_menu_grupo_variantes (
+  idProductoMenuGrupo INTEGER NOT NULL REFERENCES productos_menu_grupos (idProductoMenuGrupo) ON DELETE CASCADE,
+  idVariante INTEGER NOT NULL REFERENCES variantes_producto_menu (idVariante) ON DELETE CASCADE,
+  idCompania INTEGER NOT NULL,
+  incluidas INTEGER NOT NULL,
+  minimo INTEGER NOT NULL,
+  PRIMARY KEY (idProductoMenuGrupo, idVariante)
+);
+
+CREATE TABLE IF NOT EXISTS recetas_producto_menu (
+  idProductoMenu INTEGER NOT NULL REFERENCES productos_menu (idProductoMenu) ON DELETE CASCADE,
+  idOpcion INTEGER NOT NULL REFERENCES opciones_menu (idOpcion) ON DELETE RESTRICT,
+  idCompania INTEGER NOT NULL,
+  removible INTEGER NOT NULL DEFAULT 1,
+  orden INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (idProductoMenu, idOpcion)
+);
+CREATE INDEX IF NOT EXISTS ix_recetas_opcion ON recetas_producto_menu (idOpcion);
