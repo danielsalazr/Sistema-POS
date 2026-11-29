@@ -25,9 +25,32 @@
           </button>
         </div>
 
-        <div class="order-client">{{ pedido.cliente }}</div>
+        <div class="order-client">
+          {{ pedido.cliente }}
+          <span v-if="pedido.nombreLlamado" class="order-call">· {{ pedido.nombreLlamado }}</span>
+        </div>
 
-        <div class="items-list">
+        <!-- Feature 001: pedido de Tomar pedido, agrupado por producto armado. -->
+        <div v-if="pedido.items?.length" class="items-list">
+          <div v-for="item in pedido.items" :key="item.idItemPedido" class="item-row">
+            <span class="item-qty">{{ item.cantidad }}</span>
+            <span>
+              <span class="item-name">{{ item.nombre }}<template v-if="item.variante"> · {{ item.variante }}</template></span>
+              <span v-for="seleccion in item.selecciones" :key="seleccion.idGrupoOpciones" class="item-detail">
+                {{ seleccion.grupo }}: {{ seleccion.opciones.map((opcion) => opcion.cantidad > 1 ? `${opcion.nombre} ×${opcion.cantidad}` : opcion.nombre).join(', ') }}
+              </span>
+              <span v-if="item.sinIngredientes.length" class="item-detail item-detail--sin">
+                Sin {{ item.sinIngredientes.map((ingrediente) => ingrediente.nombre.toLowerCase()).join(', ') }}
+              </span>
+              <span v-for="adicion in item.adiciones" :key="adicion.idOpcion" class="item-detail item-detail--extra">
+                + {{ adicion.nombre }}<template v-if="adicion.cantidad > 1"> ×{{ adicion.cantidad }}</template>
+              </span>
+              <span v-if="item.nota" class="item-note">{{ item.nota }}</span>
+            </span>
+          </div>
+        </div>
+
+        <div v-else class="items-list">
           <div v-for="producto in pedido.productos" :key="`${pedido.idVenta}-${producto.idProducto}-${producto.descripcion}`" class="item-row">
             <span class="item-qty">{{ producto.cantidadVendida }}</span>
             <span>
@@ -232,6 +255,26 @@ onBeforeUnmount(() => {
   font-size: 1.1rem;
   font-weight: 800;
   line-height: 1.25;
+}
+
+.order-call {
+  font-weight: 800;
+}
+
+.item-detail {
+  display: block;
+  font-size: 0.95em;
+  color: #344054;
+}
+
+.item-detail--sin {
+  color: #b42318;
+  font-weight: 700;
+}
+
+.item-detail--extra {
+  color: #027a48;
+  font-weight: 700;
 }
 
 .item-note {

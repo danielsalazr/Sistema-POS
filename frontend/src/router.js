@@ -17,6 +17,7 @@ import PrestamosAportesView from './views/PrestamosAportesView.vue';
 import PantallaPedidosView from './views/PantallaPedidosView.vue';
 import ClasificacionView from './views/ClasificacionView.vue';
 import MenuView from './views/MenuView.vue';
+import TomaPedidoView from './views/TomaPedidoView.vue';
 
 const router = createRouter({
   history: createWebHistory(),
@@ -27,6 +28,7 @@ const router = createRouter({
     { path: '/productos', name: 'productos', component: ProductosView },
     { path: '/clasificacion', name: 'clasificacion', component: ClasificacionView },
     { path: '/menu', name: 'menu', component: MenuView },
+    { path: '/toma-pedido', name: 'toma-pedido', component: TomaPedidoView },
     { path: '/ventas', name: 'ventas', component: VentasView },
     { path: '/compras', name: 'compras', component: ComprasView },
     { path: '/clientes', name: 'clientes', component: ClientesView },

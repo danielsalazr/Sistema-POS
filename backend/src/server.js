@@ -1200,6 +1200,381 @@ app.get('/api/menu/carta', (req, res) => {
   res.json(construirCarta(companiaId(req), { incluirAgotados: req.query.incluirAgotados === '1' }));
 });
 
+// ============================================================================
+// Feature 001: toma de pedido guiada (design 001).
+// El navegador envia solo identificadores y cantidades; aqui se valida todo contra la carta vigente
+// (la misma de /api/menu/carta) y se calculan los precios (D-04). La venta queda con los mismos
+// renglones que una venta normal: el tamano y una fila por adicion (D-01), agrupados en items_pedido.
+// ============================================================================
+
+const MAX_NOTA_ITEM = 200;
+
+// Texto legible de un producto armado (design 001 §6.4).
+function resumenItemPedido(detalle, nota = '') {
+  const partes = [];
+  if (detalle.variante) partes.push(detalle.variante);
+  for (const seleccion of detalle.selecciones || []) {
+    if (!seleccion.opciones.length) continue;
+    const opciones = seleccion.opciones.map((opcion) => (opcion.cantidad > 1 ? `${opcion.nombre} ×${opcion.cantidad}` : opcion.nombre));
+    partes.push(`${seleccion.grupo}: ${opciones.join(', ')}`);
+  }
+  if (detalle.sinIngredientes?.length) partes.push(`Sin ${detalle.sinIngredientes.map((ingrediente) => ingrediente.nombre.toLowerCase()).join(', ')}`);
+  for (const adicion of detalle.adiciones || []) partes.push(`+ ${adicion.nombre}${adicion.cantidad > 1 ? ` ×${adicion.cantidad}` : ''}`);
+  if (nota) partes.push(`Nota: ${nota}`);
+  return partes.join(' · ');
+}
+
+// Indice de la carta por producto del menu.
+function indiceCarta(carta) {
+  return new Map(carta.categorias.flatMap((categoria) => categoria.productos).map((producto) => [producto.idProductoMenu, producto]));
+}
+
+// Valida un producto armado contra la carta y devuelve el item normalizado con sus renglones
+// (design 001 §6.1 a §6.3). Los problemas por configuracion cambiada van en `desactualizado` (409);
+// los de reglas incumplidas, en `invalido` (400).
+function resolverItemPedido(productosCarta, entrada, indice) {
+  const desactualizado = [];
+  const invalido = [];
+  const etiqueta = `Producto ${indice + 1}`;
+  const producto = productosCarta.get(numeric(entrada?.idProductoMenu, -1));
+  if (!producto) {
+    desactualizado.push(`${etiqueta}: ya no esta disponible en el menu`);
+    return { desactualizado, invalido };
+  }
+  const nombre = producto.nombre;
+
+  let variante = null;
+  if (producto.variantes.length === 1 && (!entrada.idVariante || numeric(entrada.idVariante) === producto.variantes[0].idVariante)) {
+    variante = producto.variantes[0];
+  } else {
+    variante = producto.variantes.find((item) => item.idVariante === numeric(entrada.idVariante, -1));
+    if (!variante) desactualizado.push(`${nombre}: el tamano elegido ya no esta disponible`);
+  }
+
+  const cantidad = Number(entrada.cantidad ?? 1);
+  if (!Number.isInteger(cantidad) || cantidad < 1 || cantidad > 99) invalido.push(`${nombre}: la cantidad debe ser un entero entre 1 y 99`);
+  const nota = String(entrada.nota ?? '').trim();
+  if (nota.length > MAX_NOTA_ITEM) invalido.push(`${nombre}: la nota supera ${MAX_NOTA_ITEM} caracteres`);
+  if (!variante) return { desactualizado, invalido };
+
+  // Opciones a elegir (SELECCION).
+  const pasosSeleccion = producto.pasos.filter((paso) => paso.tipo === 'SELECCION');
+  const seleccionesEntrada = Array.isArray(entrada.selecciones) ? entrada.selecciones : [];
+  for (const seleccion of seleccionesEntrada) {
+    if (!pasosSeleccion.some((paso) => paso.idGrupoOpciones === numeric(seleccion.idGrupoOpciones, -1))) {
+      desactualizado.push(`${nombre}: un grupo de opciones ya no aplica a este producto`);
+    }
+  }
+  const selecciones = [];
+  for (const paso of pasosSeleccion) {
+    const regla = paso.reglas[variante.idVariante] || { incluidas: 0, minimo: 0 };
+    const ids = (seleccionesEntrada.find((seleccion) => numeric(seleccion.idGrupoOpciones, -1) === paso.idGrupoOpciones)?.opciones || [])
+      .map((valor) => numeric(valor, -1));
+    if (ids.length < regla.minimo) invalido.push(`${nombre}: en ${paso.nombre} elige al menos ${regla.minimo}`);
+    if (ids.length > regla.incluidas) invalido.push(`${nombre}: en ${paso.nombre} se incluyen maximo ${regla.incluidas}; lo demas va como adicion`);
+    const conteo = new Map();
+    for (const idOpcion of ids) conteo.set(idOpcion, (conteo.get(idOpcion) || 0) + 1);
+    const opciones = [];
+    for (const [idOpcion, veces] of conteo) {
+      const opcion = paso.opciones.find((item) => item.idOpcion === idOpcion);
+      if (!opcion) {
+        desactualizado.push(`${nombre}: una opcion de ${paso.nombre} ya no esta disponible`);
+        continue;
+      }
+      if (veces > 1 && !paso.permiteRepetir) invalido.push(`${nombre}: en ${paso.nombre} no se puede repetir ${opcion.nombre}`);
+      opciones.push({ idOpcion, nombre: opcion.nombre, cantidad: veces });
+    }
+    selecciones.push({ idGrupoOpciones: paso.idGrupoOpciones, grupo: paso.nombre, opciones });
+  }
+
+  // Ingredientes quitados (receta base).
+  const sinIngredientes = [];
+  for (const valor of Array.isArray(entrada.sinIngredientes) ? entrada.sinIngredientes : []) {
+    const ingrediente = producto.ingredientes.find((item) => item.idOpcion === numeric(valor, -1));
+    if (!ingrediente) desactualizado.push(`${nombre}: un ingrediente ya no esta en la receta`);
+    else if (!ingrediente.removible) invalido.push(`${nombre}: ${ingrediente.nombre} no se puede quitar`);
+    else if (!sinIngredientes.some((item) => item.idOpcion === ingrediente.idOpcion)) sinIngredientes.push({ idOpcion: ingrediente.idOpcion, nombre: ingrediente.nombre });
+  }
+
+  // Adiciones (se cobran con el precio de su producto).
+  const adicionesDisponibles = (producto.pasos.find((paso) => paso.tipo === 'ADICIONES')?.grupos || []).flatMap((grupo) => grupo.opciones);
+  const adiciones = [];
+  for (const item of Array.isArray(entrada.adiciones) ? entrada.adiciones : []) {
+    const opcion = adicionesDisponibles.find((disponible) => disponible.idOpcion === numeric(item.idOpcion, -1));
+    const cantidadAdicion = Number(item.cantidad ?? 1);
+    if (!opcion) {
+      desactualizado.push(`${nombre}: una adicion ya no esta disponible`);
+      continue;
+    }
+    if (!Number.isInteger(cantidadAdicion) || cantidadAdicion < 1 || cantidadAdicion > 20) {
+      invalido.push(`${nombre}: la cantidad de ${opcion.nombre} no es valida`);
+      continue;
+    }
+    if (adiciones.some((adicion) => adicion.idOpcion === opcion.idOpcion)) {
+      invalido.push(`${nombre}: ${opcion.nombre} esta repetida`);
+      continue;
+    }
+    adiciones.push({ idOpcion: opcion.idOpcion, nombre: opcion.nombre, idProducto: opcion.idProducto, precio: Number(opcion.precio), cantidad: cantidadAdicion });
+  }
+
+  if (desactualizado.length || invalido.length) return { desactualizado, invalido };
+
+  const precioUnitario = Number(variante.precio) + adiciones.reduce((suma, adicion) => suma + adicion.precio * adicion.cantidad, 0);
+  const detalle = {
+    idProductoMenu: producto.idProductoMenu,
+    idVariante: variante.idVariante,
+    producto: nombre,
+    variante: producto.variantes.length > 1 ? variante.nombreCorto : '',
+    idProducto: variante.idProducto,
+    precioVariante: Number(variante.precio),
+    selecciones,
+    sinIngredientes,
+    adiciones
+  };
+  return {
+    desactualizado,
+    invalido,
+    item: {
+      idProductoMenu: producto.idProductoMenu,
+      idVariante: variante.idVariante,
+      nombre,
+      variante: detalle.variante,
+      cantidad,
+      precioUnitario,
+      total: precioUnitario * cantidad,
+      detalle,
+      resumen: resumenItemPedido(detalle, ''),
+      nota
+    }
+  };
+}
+
+// Renglones de productos_vendidos de un item (design 001 §6.3).
+function renglonesDeItem(item, productosPorId) {
+  const principal = productosPorId.get(item.detalle.idProducto);
+  const renglones = [{
+    producto: principal,
+    descripcion: principal.descripcion,
+    precioVenta: item.detalle.precioVariante,
+    cantidadVendida: item.cantidad,
+    nota: resumenItemPedido(item.detalle, item.nota)
+  }];
+  for (const adicion of item.detalle.adiciones) {
+    const producto = productosPorId.get(adicion.idProducto);
+    // D-03: si la opcion se cobra con un producto de otro nombre, la descripcion lleva ambos.
+    const mismaCosa = normalizarDescripcion(producto.descripcion) === normalizarDescripcion(adicion.nombre);
+    adicion.descripcion = mismaCosa ? producto.descripcion : `${producto.descripcion} · ${adicion.nombre}`;
+    renglones.push({
+      producto,
+      descripcion: adicion.descripcion,
+      precioVenta: adicion.precio,
+      cantidadVendida: adicion.cantidad * item.cantidad,
+      nota: ''
+    });
+  }
+  return renglones;
+}
+
+// Valida todos los items, comprueba existencias y escribe items y renglones de la venta.
+// Debe llamarse dentro de una transaccion. Devuelve el monto.
+function escribirItemsPedido(idCompania, idVenta, itemsEntrada) {
+  if (!Array.isArray(itemsEntrada) || !itemsEntrada.length) throw httpError(400, 'El pedido no tiene productos');
+  const productosCarta = indiceCarta(construirCarta(idCompania));
+  const resueltos = itemsEntrada.map((entrada, indice) => ({ indice, ...resolverItemPedido(productosCarta, entrada, indice) }));
+  const desactualizados = resueltos.flatMap((resuelto) => resuelto.desactualizado.map((mensaje) => ({ indice: resuelto.indice, mensaje })));
+  if (desactualizados.length) {
+    throw httpError(409, 'El menu cambio mientras se armaba el pedido. Revisa los productos marcados.', {
+      code: 'CARTA_DESACTUALIZADA', problemas: desactualizados
+    });
+  }
+  const invalidos = resueltos.flatMap((resuelto) => resuelto.invalido.map((mensaje) => ({ indice: resuelto.indice, mensaje })));
+  if (invalidos.length) throw httpError(400, invalidos.map((problema) => problema.mensaje).join('. '), { code: 'PEDIDO_INVALIDO', problemas: invalidos });
+
+  const items = resueltos.map((resuelto) => resuelto.item);
+  const idsProducto = [...new Set(items.flatMap((item) => [item.detalle.idProducto, ...item.detalle.adiciones.map((adicion) => adicion.idProducto)]))];
+  const productosPorId = new Map(db.prepare(`SELECT * FROM productos WHERE idCompania = ? AND idProducto IN (${idsProducto.map(() => '?').join(',')})`)
+    .all(idCompania, ...idsProducto).map((producto) => [producto.idProducto, producto]));
+  const renglonesPorItem = items.map((item) => renglonesDeItem(item, productosPorId));
+
+  // D-06: existencia sumada por producto en todo el pedido.
+  const requerido = new Map();
+  for (const renglon of renglonesPorItem.flat()) {
+    requerido.set(renglon.producto.idProducto, (requerido.get(renglon.producto.idProducto) || 0) + renglon.cantidadVendida);
+  }
+  for (const [idProducto, cantidad] of requerido) {
+    const producto = productosPorId.get(idProducto);
+    if (producto.existencia < cantidad) {
+      throw httpError(400, `Existencia insuficiente para ${producto.descripcion} (hay ${producto.existencia}, se necesitan ${cantidad}). Ajusta su existencia en Productos.`, {
+        code: 'EXISTENCIA_INSUFICIENTE', idProducto, descripcion: producto.descripcion
+      });
+    }
+  }
+
+  const insertarItem = db.prepare(`
+    INSERT INTO items_pedido (idCompania, idVenta, orden, idProductoMenu, idVariante, nombre, variante, cantidad, precioUnitario, total, detalle, resumen, nota)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insertarRenglon = db.prepare(`
+    INSERT INTO productos_vendidos (
+      idProducto, codigoBarras, idVenta, descripcion, precioCompra,
+      precioVenta, precioVentaOriginal, cantidadVendida, nota, idLineaProducto, idItemPedido
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const descontar = db.prepare('UPDATE productos SET existencia = existencia - ? WHERE idProducto = ?');
+  let monto = 0;
+  items.forEach((item, indice) => {
+    const idItemPedido = insertarItem.run(
+      idCompania, idVenta, indice, item.idProductoMenu, item.idVariante, item.nombre, item.variante, item.cantidad,
+      item.precioUnitario, item.total, JSON.stringify(item.detalle), item.resumen, item.nota
+    ).lastInsertRowid;
+    for (const renglon of renglonesPorItem[indice]) {
+      insertarRenglon.run(
+        renglon.producto.idProducto, renglon.producto.codigoBarras, idVenta, renglon.descripcion, renglon.producto.precioCompra,
+        renglon.precioVenta, renglon.precioVenta, renglon.cantidadVendida, renglon.nota, renglon.producto.idLineaProducto ?? null, idItemPedido
+      );
+      descontar.run(renglon.cantidadVendida, renglon.producto.idProducto);
+      monto += renglon.precioVenta * renglon.cantidadVendida;
+    }
+  });
+  const totalItems = items.reduce((suma, item) => suma + item.total, 0);
+  if (Math.abs(totalItems - monto) > 0.001) throw new Error(`Descuadre interno del pedido: items ${totalItems} vs renglones ${monto}`);
+  return monto;
+}
+
+// Devuelve existencias y borra renglones e items de una venta (para editarla). Dentro de una transaccion.
+function deshacerRenglonesVenta(idVenta) {
+  const devolver = db.prepare('UPDATE productos SET existencia = existencia + ? WHERE idProducto = ?');
+  for (const renglon of db.prepare('SELECT idProducto, cantidadVendida FROM productos_vendidos WHERE idVenta = ?').all(idVenta)) {
+    devolver.run(renglon.cantidadVendida, renglon.idProducto);
+  }
+  db.prepare('DELETE FROM productos_vendidos WHERE idVenta = ?').run(idVenta);
+  db.prepare('DELETE FROM items_pedido WHERE idVenta = ?').run(idVenta);
+}
+
+function clienteDelPedido(idCompania, valor) {
+  if (valor) {
+    const cliente = db.prepare('SELECT idCliente FROM clientes WHERE idCompania = ? AND idCliente = ?').get(idCompania, numeric(valor, -1));
+    if (!cliente) throw httpError(400, 'El cliente no existe en esta compania');
+    return cliente.idCliente;
+  }
+  // Mostrador por defecto (mismo criterio que Ventas: el cliente 1, o el primero de la compania).
+  const cliente = db.prepare('SELECT idCliente FROM clientes WHERE idCompania = ? ORDER BY (idCliente = 1) DESC, idCliente LIMIT 1').get(idCompania);
+  if (!cliente) throw httpError(400, 'La compania no tiene clientes; crea "Mostrador" en Clientes');
+  return cliente.idCliente;
+}
+
+function nombreLlamadoValido(valor) {
+  const nombre = String(valor ?? '').trim().replace(/\s+/g, ' ');
+  if (nombre.length > 40) throw httpError(400, 'El nombre de llamado admite maximo 40 caracteres');
+  return nombre;
+}
+
+// Items de varias ventas, agrupados por idVenta (para detalle de Ventas y cocina).
+function itemsDeVentas(idsVenta) {
+  const porVenta = new Map(idsVenta.map((id) => [id, []]));
+  if (!idsVenta.length) return porVenta;
+  const filas = db.prepare(`
+    SELECT idItemPedido, idVenta, orden, idProductoMenu, idVariante, nombre, variante, cantidad, precioUnitario, total, resumen, nota, detalle
+    FROM items_pedido WHERE idVenta IN (${idsVenta.map(() => '?').join(',')}) ORDER BY idVenta, orden
+  `).all(...idsVenta);
+  for (const fila of filas) {
+    const { detalle, ...item } = fila;
+    porVenta.get(fila.idVenta)?.push({ ...item, detalle: JSON.parse(detalle) });
+  }
+  return porVenta;
+}
+
+// Item guardado -> entrada editable de la pantalla guiada (D-08).
+function entradaDesdeItem(item) {
+  const detalle = item.detalle;
+  return {
+    idProductoMenu: detalle.idProductoMenu,
+    idVariante: detalle.idVariante,
+    cantidad: item.cantidad,
+    nota: item.nota,
+    selecciones: detalle.selecciones.map((seleccion) => ({
+      idGrupoOpciones: seleccion.idGrupoOpciones,
+      opciones: seleccion.opciones.flatMap((opcion) => Array(opcion.cantidad).fill(opcion.idOpcion))
+    })),
+    sinIngredientes: detalle.sinIngredientes.map((ingrediente) => ingrediente.idOpcion),
+    adiciones: detalle.adiciones.map((adicion) => ({ idOpcion: adicion.idOpcion, cantidad: adicion.cantidad })),
+    nombre: item.nombre,
+    variante: item.variante,
+    resumen: item.resumen,
+    precioUnitario: item.precioUnitario,
+    total: item.total
+  };
+}
+
+function ventaGuiada(idCompania, idVenta) {
+  const venta = db.prepare(`
+    SELECT v.idVenta, v.idCliente, c.nombreCompleto AS cliente, v.nombreLlamado, v.monto, v.pago, v.estadoPago, v.origen, v.fecha
+    FROM ventas_contado v JOIN clientes c ON c.idCliente = v.idCliente
+    WHERE v.idCompania = ? AND v.idVenta = ?
+  `).get(idCompania, idVenta);
+  if (!venta) throw httpError(404, 'Pedido no encontrado');
+  if (venta.origen !== 'GUIADA') throw httpError(409, 'Esta venta no se registro en la toma de pedido guiada', { code: 'VENTA_NO_GUIADA' });
+  const items = itemsDeVentas([venta.idVenta]).get(venta.idVenta).map(entradaDesdeItem);
+  const pagos = db.prepare(`
+    SELECT pv.idPagoVenta, pv.idMedioPago, mp.nombre AS medioPago, pv.monto, pv.referencia
+    FROM pagos_ventas pv JOIN medios_pago mp ON mp.idMedioPago = pv.idMedioPago WHERE pv.idVenta = ? ORDER BY pv.idPagoVenta
+  `).all(venta.idVenta);
+  return { ...venta, items, pagos };
+}
+
+app.post('/api/pedidos-guiados', (req, res) => {
+  const idCompania = companiaId(req);
+  const resultado = db.transaction(() => {
+    const idCliente = clienteDelPedido(idCompania, req.body.idCliente);
+    const nombreLlamado = nombreLlamadoValido(req.body.nombreLlamado);
+    // Como en Ventas (que envia la fecha y hora actuales): asi cocina ordena los pedidos por hora de llegada.
+    const fecha = normalizeDateTimeInput(req.body.fecha);
+    const idVenta = db.prepare(`
+      INSERT INTO ventas_contado (idCompania, monto, pago, estadoPago, fecha, fechaRegistro, idCliente, idUsuario, origen, nombreLlamado)
+      VALUES (?, 0, 0, 'PENDIENTE', ?, ?, ?, ?, 'GUIADA', ?)
+    `).run(idCompania, fecha, nowSql(), idCliente, req.usuario.idUsuario, nombreLlamado).lastInsertRowid;
+    const monto = escribirItemsPedido(idCompania, idVenta, req.body.items);
+
+    // D-05: cobro igual que en Ventas.
+    const pagoAplicado = ajustarPagosAlMonto(normalizarPagos(req.body.pagos, 0), monto);
+    const insertarPago = db.prepare('INSERT INTO pagos_ventas (idVenta, idMedioPago, monto, referencia) VALUES (?, ?, ?, ?)');
+    for (const pago of pagoAplicado.pagos) {
+      const medio = db.prepare('SELECT idMedioPago FROM medios_pago WHERE idMedioPago = ? AND activo = 1 AND (idCompania = ? OR idCompania IS NULL)').get(pago.idMedioPago, idCompania);
+      if (!medio) throw httpError(400, `Medio de pago ${pago.idMedioPago} no disponible`);
+      insertarPago.run(idVenta, pago.idMedioPago, numeric(pago.monto), pago.referencia || null);
+    }
+    db.prepare('UPDATE ventas_contado SET monto = ?, pago = ?, estadoPago = ? WHERE idVenta = ?')
+      .run(monto, pagoAplicado.pago, estadoPagoDesdeMontos(monto, pagoAplicado.pago), idVenta);
+    return { idVenta, cambio: pagoAplicado.cambio };
+  })();
+  res.status(201).json({ ...ventaGuiada(idCompania, resultado.idVenta), cambio: resultado.cambio });
+});
+
+app.get('/api/pedidos-guiados/:id', (req, res) => {
+  res.json(ventaGuiada(companiaId(req), numeric(req.params.id, -1)));
+});
+
+app.put('/api/pedidos-guiados/:id', (req, res) => {
+  const idCompania = companiaId(req);
+  const idVenta = numeric(req.params.id, -1);
+  db.transaction(() => {
+    const actual = ventaGuiada(idCompania, idVenta);
+    const idCliente = req.body.idCliente !== undefined ? clienteDelPedido(idCompania, req.body.idCliente) : actual.idCliente;
+    const nombreLlamado = req.body.nombreLlamado !== undefined ? nombreLlamadoValido(req.body.nombreLlamado) : actual.nombreLlamado;
+    deshacerRenglonesVenta(idVenta);
+    const monto = escribirItemsPedido(idCompania, idVenta, req.body.items);
+    // D-08: los pagos no se tocan; si el total queda por debajo de lo pagado, no se guarda.
+    if (actual.pago > monto + 0.001) {
+      throw httpError(409, `El pedido quedaria en ${monto} y ya hay ${actual.pago} pagado. Ajusta los pagos en Ventas antes de bajar el total.`, {
+        code: 'REQUIERE_DEVOLUCION', pagoActual: actual.pago, nuevoTotal: monto
+      });
+    }
+    db.prepare('UPDATE ventas_contado SET monto = ?, estadoPago = ?, idCliente = ?, nombreLlamado = ? WHERE idVenta = ?')
+      .run(monto, estadoPagoDesdeMontos(monto, actual.pago), idCliente, nombreLlamado, idVenta);
+  })();
+  res.json(ventaGuiada(idCompania, idVenta));
+});
+
 app.get('/api/companias', (req, res) => {
   res.json(db.prepare('SELECT * FROM companias WHERE activa = 1 ORDER BY nombre').all());
 });
@@ -2584,7 +2959,7 @@ app.delete('/api/compras/:id', (req, res) => {
 
 app.get('/api/pedidos-pendientes', (req, res) => {
   const rows = db.prepare(`
-    SELECT v.idVenta, v.monto, v.pago, v.estadoPago, v.estadoPreparacion,
+    SELECT v.idVenta, v.monto, v.pago, v.estadoPago, v.estadoPreparacion, v.origen, v.nombreLlamado,
            v.fecha, v.fechaRegistro, c.nombreCompleto AS cliente, u.nombre AS usuario,
            pv.idProducto, pv.codigoBarras, pv.descripcion, pv.precioVenta, pv.cantidadVendida, pv.nota
     FROM ventas_contado v
@@ -2609,7 +2984,10 @@ app.get('/api/pedidos-pendientes', (req, res) => {
         fechaRegistro: row.fechaRegistro,
         cliente: row.cliente,
         usuario: row.usuario,
-        productos: []
+        origen: row.origen,
+        nombreLlamado: row.nombreLlamado,
+        productos: [],
+        items: []
       };
       byId.set(row.idVenta, pedido);
       pedidos.push(pedido);
@@ -2625,6 +3003,17 @@ app.get('/api/pedidos-pendientes', (req, res) => {
         nota: row.nota || ''
       });
     }
+  }
+
+  // Feature 001: productos armados agrupados para cocina.
+  const items = itemsDeVentas(pedidos.filter((pedido) => pedido.origen === 'GUIADA').map((pedido) => pedido.idVenta));
+  for (const pedido of pedidos) {
+    pedido.items = (items.get(pedido.idVenta) || []).map(({ detalle, ...item }) => ({
+      ...item,
+      selecciones: detalle.selecciones.filter((seleccion) => seleccion.opciones.length),
+      sinIngredientes: detalle.sinIngredientes,
+      adiciones: detalle.adiciones
+    }));
   }
 
   res.json(pedidos);
@@ -2688,7 +3077,7 @@ app.get('/api/ventas/contado', (req, res) => {
 
   const ventas = db.prepare(`
     SELECT v.idVenta, v.monto, v.pago, v.estadoPago, (v.monto - v.pago) AS saldo,
-           v.fecha, v.idCliente, v.idUsuario,
+           v.fecha, v.idCliente, v.idUsuario, v.origen, v.nombreLlamado,
            c.nombreCompleto AS cliente, u.nombre AS usuario,
            COUNT(pv.idProducto) AS cantidadProductos
     FROM ventas_contado v
@@ -2806,7 +3195,9 @@ app.get('/api/ventas/contado/:id', (req, res) => {
     WHERE pv.idVenta = ?
     ORDER BY pv.idPagoVenta
   `).all(req.params.id);
-  res.json({ ...venta, productos, pagos });
+  // Feature 001: productos armados de la toma guiada (vacio en ventas normales).
+  const items = itemsDeVentas([venta.idVenta]).get(venta.idVenta).map(({ detalle, ...item }) => item);
+  res.json({ ...venta, productos, pagos, items });
 });
 
 app.post('/api/ventas/contado/:id/imprimir', async (req, res, next) => {
@@ -2935,6 +3326,10 @@ app.put('/api/ventas/contado/:id', (req, res) => {
       const error = new Error('Venta no encontrada');
       error.status = 404;
       throw error;
+    }
+    // Feature 001 (D-08): las ventas guiadas se editan en la toma de pedido guiada para no perder su detalle.
+    if (ventaActual.origen === 'GUIADA') {
+      throw httpError(409, 'Esta venta se registro en Tomar pedido. Editala desde alli para conservar su detalle.', { code: 'VENTA_GUIADA' });
     }
 
     const productosAnteriores = db.prepare('SELECT idProducto, cantidadVendida, idLineaProducto FROM productos_vendidos WHERE idVenta = ?').all(req.params.id);
