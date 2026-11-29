@@ -131,6 +131,8 @@ CREATE TABLE IF NOT EXISTS ventas_contado (
   fechaCumplido TEXT,
   idCliente INTEGER NOT NULL,
   idUsuario INTEGER NOT NULL,
+  origen TEXT NOT NULL DEFAULT 'VENTAS',
+  nombreLlamado TEXT NOT NULL DEFAULT '',
   FOREIGN KEY (idCliente) REFERENCES clientes (idCliente) ON DELETE CASCADE ON UPDATE CASCADE,
   FOREIGN KEY (idUsuario) REFERENCES usuarios (idUsuario) ON DELETE CASCADE ON UPDATE CASCADE
 );
@@ -163,6 +165,7 @@ CREATE TABLE IF NOT EXISTS productos_vendidos (
   cantidadVendida REAL NOT NULL,
   nota TEXT,
   idLineaProducto INTEGER REFERENCES lineas_producto (idLineaProducto),
+  idItemPedido INTEGER REFERENCES items_pedido (idItemPedido) ON DELETE CASCADE,
   FOREIGN KEY (idVenta) REFERENCES ventas_contado (idVenta) ON DELETE CASCADE ON UPDATE CASCADE
 );
 
@@ -372,3 +375,24 @@ CREATE TABLE IF NOT EXISTS recetas_producto_menu (
   PRIMARY KEY (idProductoMenu, idOpcion)
 );
 CREATE INDEX IF NOT EXISTS ix_recetas_opcion ON recetas_producto_menu (idOpcion);
+
+-- Feature 001: productos armados de la toma de pedido guiada (agrupan renglones de productos_vendidos
+-- y guardan la copia de lo elegido). Las columnas origen, nombreLlamado e idItemPedido se agregan
+-- a bases existentes en db.js.
+CREATE TABLE IF NOT EXISTS items_pedido (
+  idItemPedido INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  idCompania INTEGER NOT NULL,
+  idVenta INTEGER NOT NULL REFERENCES ventas_contado (idVenta) ON DELETE CASCADE,
+  orden INTEGER NOT NULL DEFAULT 0,
+  idProductoMenu INTEGER,
+  idVariante INTEGER,
+  nombre TEXT NOT NULL,
+  variante TEXT NOT NULL DEFAULT '',
+  cantidad REAL NOT NULL,
+  precioUnitario REAL NOT NULL,
+  total REAL NOT NULL,
+  detalle TEXT NOT NULL,
+  resumen TEXT NOT NULL DEFAULT '',
+  nota TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_items_pedido_venta ON items_pedido (idVenta);

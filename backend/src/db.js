@@ -304,6 +304,20 @@ const hashLegacyPasswords = db.transaction(() => {
 });
 hashLegacyPasswords();
 
+// Feature 001: origen y nombre de llamado de la venta, y agrupacion de renglones por producto armado.
+const ventasContadoColumnas001 = db.prepare('PRAGMA table_info(ventas_contado)').all().map((column) => column.name);
+if (!ventasContadoColumnas001.includes('origen')) {
+  db.exec("ALTER TABLE ventas_contado ADD COLUMN origen TEXT NOT NULL DEFAULT 'VENTAS'");
+}
+if (!ventasContadoColumnas001.includes('nombreLlamado')) {
+  db.exec("ALTER TABLE ventas_contado ADD COLUMN nombreLlamado TEXT NOT NULL DEFAULT ''");
+}
+const productosVendidosColumnas001 = db.prepare('PRAGMA table_info(productos_vendidos)').all().map((column) => column.name);
+if (!productosVendidosColumnas001.includes('idItemPedido')) {
+  db.exec('ALTER TABLE productos_vendidos ADD COLUMN idItemPedido INTEGER REFERENCES items_pedido (idItemPedido) ON DELETE CASCADE');
+}
+db.exec('CREATE INDEX IF NOT EXISTS ix_productos_vendidos_item ON productos_vendidos (idItemPedido)');
+
 export function getAuthSecret() {
   if (process.env.AUTH_SECRET) return process.env.AUTH_SECRET;
   const stored = db.prepare("SELECT valor FROM comun WHERE clave = 'AUTH_SECRET'").get()?.valor;
