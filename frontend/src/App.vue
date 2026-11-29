@@ -85,6 +85,7 @@ const items = [
   { title: 'Productos', icon: 'mdi-package-variant', to: '/productos' },
   { title: 'Clasificación', icon: 'mdi-shape-outline', to: '/clasificacion' },
   { title: 'Menú', icon: 'mdi-silverware-fork-knife', to: '/menu' },
+  { title: 'Tomar pedido', icon: 'mdi-gesture-tap-button', to: '/toma-pedido' },
   { title: 'Ventas', icon: 'mdi-cart', to: '/ventas' },
   { title: 'Pantalla pedidos', icon: 'mdi-monitor-dashboard', to: '/pantalla-pedidos', external: true },
   { title: 'Compras', icon: 'mdi-truck-delivery', to: '/compras' },
