@@ -6,7 +6,7 @@ plan: ./plan.md         # debe estar aprobado
 rama: feat/001-toma-de-pedido-guiada
 iniciado: 2026-11-28
 terminado: 2026-11-28
-desplegado:             # fecha y commit desplegado en producción
+desplegado: 2026-11-28 1813334 (deployment Railway 9334f96f)  # fecha y commit desplegado en producción
 ---
 
 # Implementación: Toma de pedido guiada
@@ -82,10 +82,10 @@ Verificaciones generales:
 
 | Paso | Hecho | Notas |
 |---|---|---|
-| Merge en `feat/danielvaldes` y fast-forward de `main` | | |
-| Backup previo (obligatorio: altera `ventas_contado` y `productos_vendidos`) | | A cargo del usuario |
-| `railway up` | | |
-| Verificación en producción | | |
+| Merge en `feat/danielvaldes` y fast-forward de `main` | ✅ | Sin PR, por indicación del usuario; `main` en `1813334` |
+| Backup previo (obligatorio: altera `ventas_contado` y `productos_vendidos`) | ✅ | `dela-pos-2026-11-28-19-52-50.sqlite`, descargado desde Empresa con la sesión ya abierta en Chrome, a pedido del usuario. `integrity_check` ok, 644 ventas; la migración se probó dos veces sobre esa copia |
+| `railway up` | ✅ | Deployment `9334f96f-d942-4d81-8be9-2aea67d84c6a`. Anterior, para reversa: `0ab4c159-8089-4862-a409-fe44d9b761d8` |
+| Verificación en producción | ✅ | `/api/salud` ok, logs sin errores, rutas nuevas con 401 sin sesión; con la sesión: Ventas muestra las ventas hasta la 674 (igual que el backup) y Tomar pedido carga la categoría configurada por el usuario. No se registró ninguna venta en producción |
 
 ## 6. Pendientes y seguimiento
 
