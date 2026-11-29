@@ -1,11 +1,11 @@
 ---
 feature: 001-toma-de-pedido-guiada
 fase: plan
-estado: en-revision     # borrador | en-revision | aprobado
+estado: aprobado        # borrador | en-revision | aprobado
 design: ./design.md     # debe estar aprobado
 rama: feat/001-toma-de-pedido-guiada
 creado: 2026-11-28
-aprobado:
+aprobado: 2026-11-28
 ---
 
 # Plan: Toma de pedido guiada
@@ -209,3 +209,4 @@ Según `deploy/GUIA-DESPLIEGUE.md` y lo acordado con el usuario:
 | Fecha | Cambio |
 |---|---|
 | 2026-11-28 | Borrador inicial |
+| 2026-11-28 | Aprobado por el usuario |

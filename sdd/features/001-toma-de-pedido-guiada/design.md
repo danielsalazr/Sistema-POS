@@ -1,10 +1,10 @@
 ---
 feature: 001-toma-de-pedido-guiada
 fase: design
-estado: en-revision     # borrador | en-revision | aprobado
+estado: aprobado        # borrador | en-revision | aprobado
 spec: ./spec.md         # debe estar aprobada
 creado: 2026-11-28
-aprobado:
+aprobado: 2026-11-28
 depende_de: 004-configuracion-de-productos-armables (terminada y desplegada)
 ---
 
@@ -352,3 +352,4 @@ Rutas detrás del middleware de autenticación; cualquier usuario puede tomar pe
 | Fecha | Cambio |
 |---|---|
 | 2026-11-28 | Borrador inicial |
+| 2026-11-28 | Aprobado por el usuario |
