@@ -1,11 +1,11 @@
 ---
 feature: 004-configuracion-de-productos-armables
 fase: implementation
-estado: en-revision     # en-progreso | en-revision | aprobado
+estado: aprobado        # en-progreso | en-revision | aprobado
 plan: ./plan.md         # debe estar aprobado
 rama: feat/004-configuracion-de-productos-armables
 iniciado: 2026-11-28
-terminado:
+terminado: 2026-11-28
 desplegado:             # fecha y commit desplegado en producción
 ---
 
@@ -84,7 +84,7 @@ Problemas encontrados y corregidos durante la verificación: el selector de tipo
 
 | Paso | Hecho | Notas |
 |---|---|---|
-| Integrar en `feat/danielvaldes` | | Pendiente de aprobación de esta implementación |
+| Integrar en `feat/danielvaldes` | ✅ | Merge `ed36e7a`; implementación aprobada por el usuario el 2026-11-28 |
 | PR / merge a `main` | | |
 | Backup previo descargado | | |
 | `railway up` | | |
