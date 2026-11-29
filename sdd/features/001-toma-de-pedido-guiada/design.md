@@ -353,3 +353,4 @@ Rutas detrás del middleware de autenticación; cualquier usuario puede tomar pe
 |---|---|
 | 2026-11-28 | Borrador inicial |
 | 2026-11-28 | Aprobado por el usuario |
+| 2026-11-28 | Implementación: los componentes de pasos se unieron en `ArmadoProducto.vue`; la fecha del pedido guarda la hora como Ventas; la transición entre pasos no bloquea; con cambio por entregar, la confirmación espera a "Nuevo pedido". Detalle en `implementation.md` §2. |

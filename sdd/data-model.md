@@ -4,7 +4,7 @@ Fuente de verdad del esquema **vigente** en producción (SQLite, `/data/sublime-
 
 > **Mantenimiento**: toda feature que cambie el esquema actualiza este archivo en su fase de implementación: tablas, columnas, diagrama y la sección **Historial de cambios**.
 
-Última revisión: 2026-11-28 (feature 004), 35 tablas.
+Última revisión: 2026-11-28 (feature 001), 36 tablas.
 
 ## Convenciones
 
@@ -59,6 +59,8 @@ erDiagram
     ventas_contado ||--o{ productos_vendidos : idVenta
     productos ||..o{ productos_vendidos : "idProducto (sin FK)"
     ventas_contado ||--o{ pagos_ventas : idVenta
+    ventas_contado ||--o{ items_pedido : idVenta
+    items_pedido |o--o{ productos_vendidos : "idItemPedido (tamaño + adiciones)"
     medios_pago ||--o{ pagos_ventas : idMedioPago
 
     proveedores ||--o{ compras : idProveedor
@@ -221,6 +223,8 @@ Configuración de cómo se arma cada producto para la toma de pedido guiada (fea
 | idCliente | INTEGER NN FK | |
 | idUsuario | INTEGER NN FK | |
 | idCompania | INTEGER =1 | |
+| origen | TEXT NN ='VENTAS' | `VENTAS` (pantalla de Ventas) o `GUIADA` (Tomar pedido, feature 001). Las guiadas no se editan con `PUT /api/ventas/contado/:id` (409 `VENTA_GUIADA`), sino en Tomar pedido |
+| nombreLlamado | TEXT NN ='' | Nombre opcional para llamar al cliente; se ve en cocina (feature 001) |
 
 **`productos_vendidos`**: líneas de la venta (snapshot). Sin PK propia.
 
@@ -233,6 +237,23 @@ Configuración de cómo se arma cada producto para la toma de pedido guiada (fea
 | cantidadVendida | REAL NN | |
 | nota | TEXT ='' | Texto libre por línea; hoy es el único lugar para personalizar el pedido |
 | idLineaProducto | INTEGER FK → `lineas_producto`, nullable | **Snapshot** de la línea del producto al vender. Al editar la venta se conserva. NULL = sin clasificar: se completa la primera vez que el producto recibe línea (design 002 D-02) |
+| idItemPedido | INTEGER FK → `items_pedido` (CASCADE), nullable | Producto armado al que pertenece el renglón (feature 001). NULL en ventas normales. Un producto armado genera un renglón por el tamaño (con el resumen en `nota`) y uno por cada adición (`descripcion` "Topping adicional · Kiwi" si el producto es compartido) |
+
+**`items_pedido`** (feature 001): producto armado en Tomar pedido, con la copia de lo elegido.
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| idItemPedido | INTEGER PK | |
+| idCompania | INTEGER NN | |
+| idVenta | INTEGER NN FK → `ventas_contado` (CASCADE) | |
+| orden | INTEGER NN =0 | |
+| idProductoMenu, idVariante | INTEGER, sin FK | Copia de referencia al menú (puede dejar de existir) |
+| nombre, variante | TEXT NN | Copia: "Fresas con crema", "24 oz" |
+| cantidad | REAL NN | |
+| precioUnitario, total | REAL NN | Tamaño + adiciones por unidad; total = precioUnitario × cantidad = suma de sus renglones |
+| detalle | TEXT NN | JSON: selecciones por grupo, ingredientes quitados y adiciones con precio (design 001 §3.4) |
+| resumen | TEXT NN ='' | Texto legible |
+| nota | TEXT NN ='' | Nota libre del producto |
 
 **`pagos_ventas`**: `idPagoVenta` PK, `idVenta` NN FK, `idMedioPago` NN FK, `monto` NN, `referencia`. Una venta tiene 0..n pagos.
 
@@ -276,6 +297,7 @@ Configuración de cómo se arma cada producto para la toma de pedido guiada (fea
 |---|---|
 | `ventas_contado.estadoPago` | `PENDIENTE`, `PARCIAL`, `PAGADA` |
 | `ventas_contado.estadoPreparacion` | `PENDIENTE`, `CUMPLIDO` |
+| `ventas_contado.origen` | `VENTAS`, `GUIADA` |
 | `prestamos_aportes.tipo` | `APORTE_AL_NEGOCIO`, `RETIRO_DEL_NEGOCIO`, `PRESTAMO_AL_NEGOCIO`, `PRESTAMO_DEL_NEGOCIO`, `DEVOLUCION_RECIBIDA`, `DEVOLUCION_PAGADA` |
 | Estado de un préstamo/aporte (calculado) | `PENDIENTE`, `PARCIAL`, `SUBSANADO` |
 | `personas_financieras.relacion` | `Dueno`, `Socio`, `Familiar`, `Empleado`, `Tercero`, `Inversionista` (lista del frontend) |
@@ -294,9 +316,8 @@ Reportes de análisis (no de caja): `GET /api/reportes/ventas-por-linea`, `GET /
 ## Brechas conocidas
 
 - **Renglones vendidos sin producto**: 49 renglones de ventas importadas de mayo de 2026 tienen `idProducto = 0` y descripciones libres (938.000 COP). No se clasifican al asignar líneas a productos. `backend/scripts/clasificar-renglones-sin-producto.js` los clasifica por palabras clave; los mixtos quedan en "Sin línea" (feature 002).
-- **Toma de pedidos personalizada**: desde la feature 004 existe la configuración del menú (tablas de **Menú**), pero las ventas todavía no guardan lo elegido: la personalización sigue siendo texto libre en `productos_vendidos.nota` hasta la feature 001.
 - `productos.codigoBarras` tiene UNIQUE global, no por compañía.
-- `productos_vendidos` no tiene PK ni FK a `productos`, así que no se puede referenciar una línea de venta individual (por ejemplo, para colgarle modificadores) sin agregar una PK.
+- `productos_vendidos` no tiene PK ni FK a `productos`. La feature 001 agrupa sus renglones con `idItemPedido` en vez de agregarle PK.
 - Los permisos existen en datos pero no se aplican.
 
 ## Historial de cambios
@@ -306,4 +327,5 @@ Reportes de análisis (no de caja): `GET /api/reportes/ventas-por-linea`, `GET /
 | 2026-11-22 | — | Documento inicial a partir de la base de producción. |
 | 2026-11-24 | 002-lineas-de-producto | Nueva tabla `lineas_producto`; columnas `productos.idLineaProducto` y `productos_vendidos.idLineaProducto` (snapshot); índices `ix_productos_linea`, `ix_productos_vendidos_linea`. |
 | 2026-11-24 | 003-centros-de-costo-en-compras | Nuevas tablas `centros_costo` y `tipos_gasto`; `productos_comprados` reconstruida con PK `idProductoComprado`, `idCentroCosto` e `idTipoGasto`; `lineas_producto.idCentroCosto`; índices `ix_productos_comprados_compra`, `_centro` y `_tipo`. |
+| 2026-11-28 | 001-toma-de-pedido-guiada | Nueva tabla `items_pedido`; columnas `ventas_contado.origen` y `nombreLlamado`; `productos_vendidos.idItemPedido`; índices `ix_items_pedido_venta` y `ix_productos_vendidos_item`. |
 | 2026-11-28 | 004-configuracion-de-productos-armables | 9 tablas nuevas del menú (`categorias_menu`, `productos_menu`, `variantes_producto_menu`, `opciones_menu`, `grupos_opciones`, `grupos_opciones_items`, `productos_menu_grupos`, `productos_menu_grupo_variantes`, `recetas_producto_menu`) con sus índices. Sin cambios en tablas existentes. `DELETE` de productos enlazados al menú responde 409. |
