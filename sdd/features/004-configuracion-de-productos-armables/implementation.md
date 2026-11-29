@@ -6,7 +6,7 @@ plan: ./plan.md         # debe estar aprobado
 rama: feat/004-configuracion-de-productos-armables
 iniciado: 2026-11-28
 terminado: 2026-11-28
-desplegado:             # fecha y commit desplegado en producción
+desplegado: 2026-11-28 f4c48ac (deployment Railway 0ab4c159)  # fecha y commit desplegado en producción
 ---
 
 # Implementación: Configuración de productos armables (menú y ensambles)
@@ -85,11 +85,11 @@ Problemas encontrados y corregidos durante la verificación: el selector de tipo
 | Paso | Hecho | Notas |
 |---|---|---|
 | Integrar en `feat/danielvaldes` | ✅ | Merge `ed36e7a`; implementación aprobada por el usuario el 2026-11-28 |
-| PR / merge a `main` | | |
-| Backup previo descargado | | |
-| `railway up` | | |
+| PR / merge a `main` | ✅ | Sin PR por indicación del usuario: fast-forward de `main` a `f4c48ac` y push |
+| Backup previo descargado | ✅ | El usuario confirmó tener backup (`dela-pos-2026-11-28-16-54-32.sqlite`) |
+| `railway up` | ✅ | Deployment `0ab4c159-8089-4862-a409-fe44d9b761d8` desde `main` limpio. Anterior, para reversa: `49b56b7e-52ee-4bed-8004-7c6940f30882` |
 | Carga inicial en producción (`--aplicar`) | | Con el JSON del menú real, probado antes en una copia |
-| Verificación en producción | | |
+| Verificación en producción | ✅ parcial | `/api/salud` ok, logs sin errores, `/menu` carga y `/api/menu/carta` exige sesión (401). Falta que el usuario entre y confirme ventas recientes y la pantalla Menú |
 
 ## 6. Pendientes y seguimiento
 
