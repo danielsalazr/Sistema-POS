@@ -4,7 +4,7 @@ Fuente de verdad del esquema **vigente** en producción (SQLite, `/data/sublime-
 
 > **Mantenimiento**: toda feature que cambie el esquema actualiza este archivo en su fase de implementación: tablas, columnas, diagrama y la sección **Historial de cambios**.
 
-Última revisión: 2026-11-24 (feature 003), 26 tablas.
+Última revisión: 2026-11-28 (feature 004), 35 tablas.
 
 ## Convenciones
 
@@ -38,6 +38,18 @@ erDiagram
     centros_costo |o--o{ lineas_producto : idCentroCosto
     centros_costo |o--o{ productos_comprados : idCentroCosto
     tipos_gasto |o--o{ productos_comprados : idTipoGasto
+    companias ||--o{ categorias_menu : idCompania
+    categorias_menu ||--o{ productos_menu : idCategoriaMenu
+    productos_menu ||--o{ variantes_producto_menu : idProductoMenu
+    productos |o--o{ variantes_producto_menu : "idProducto (precio, existencia, línea)"
+    productos |o--o{ opciones_menu : "idProducto (precio como adición)"
+    grupos_opciones ||--o{ grupos_opciones_items : idGrupoOpciones
+    opciones_menu ||--o{ grupos_opciones_items : idOpcion
+    productos_menu ||--o{ productos_menu_grupos : idProductoMenu
+    grupos_opciones ||--o{ productos_menu_grupos : idGrupoOpciones
+    productos_menu_grupos ||--o{ productos_menu_grupo_variantes : "excepción por tamaño"
+    productos_menu ||--o{ recetas_producto_menu : idProductoMenu
+    opciones_menu ||--o{ recetas_producto_menu : idOpcion
 
     usuarios ||--o{ permisos_usuarios : idUsuario
     permisos ||--o{ permisos_usuarios : idPermiso
@@ -120,7 +132,7 @@ Claves conocidas: `IMPRESION_WIDTH_n`, `IMPRESION_TICKET_CLIENTE_n`, `IMPRESION_
 | idCompania | INTEGER =1 | |
 | idLineaProducto | INTEGER FK → `lineas_producto`, nullable | Línea **actual** del producto; NULL = "Sin línea" (feature 002) |
 
-No hay categorías de menú, variantes, ingredientes ni modificadores. Ver **Brechas conocidas**.
+`DELETE /api/productos/:id` responde 409 `EN_MENU` si el producto está enlazado a un tamaño o a una opción del menú (feature 004, D-07).
 
 **`lineas_producto`** (feature 002): agrupación comercial de productos para analizar las ventas por parte del negocio.
 
@@ -141,6 +153,56 @@ No se puede eliminar si tiene productos o renglones vendidos (409); solo se desa
 **`proveedores`**: `idProveedor` PK, `nombre` NN, `numeroTelefono`, `correo`, `direccion`, `idCompania`.
 
 **`medios_pago`**: `idMedioPago` PK, `idCompania`, `nombre` NN, `activo` NN =1. Semilla: Efectivo, Tarjeta, Transferencia (+ Nequi en compañías nuevas).
+
+### Menú (feature 004)
+
+Configuración de cómo se arma cada producto para la toma de pedido guiada (feature 001). Todas las tablas llevan `idCompania NOT NULL`. Ninguna guarda precios: los tamaños y las opciones cobrables se **enlazan con un producto existente** y toman de ahí precio, existencia y línea (design 004 D-01, D-12). No afectan ventas, caja ni reportes por sí solas.
+
+**`categorias_menu`**: agrupación visual de la pantalla de pedido (Fresas, Crepes de sal, Bebidas…). Distinta de `lineas_producto`.
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| idCategoriaMenu | INTEGER PK | |
+| nombre | TEXT NN | UNIQUE `(idCompania, nombre COLLATE NOCASE)` |
+| color | TEXT NN ='#1976d2' | Hex `#rrggbb` |
+| icono | TEXT NN | `mdi-*` |
+| orden | INTEGER NN =0 | |
+| activa | INTEGER NN =1 | No se puede eliminar con productos (409 `EN_USO`) |
+| fechaRegistro | TEXT | |
+
+**`productos_menu`**: lo que el vendedor toca ("Fresas con crema"). `idProductoMenu` PK, `idCategoriaMenu` NN FK (RESTRICT), `nombre` NN (UNIQUE por compañía sin distinguir mayúsculas), `descripcion` ='', `orden` =0, `activo` =1, `fechaRegistro`.
+
+**`variantes_producto_menu`**: tamaños o variantes de un producto del menú.
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| idVariante | INTEGER PK | Se conserva al editar el producto (D-05) |
+| idProductoMenu | INTEGER NN FK (CASCADE) | |
+| idProducto | INTEGER FK → `productos` (RESTRICT), nullable | Precio, existencia y línea. NULL solo en copias sin enlazar: el producto queda "incompleto" y no se ofrece (D-09). UNIQUE `(idProductoMenu, idProducto)` |
+| nombreCorto | TEXT NN ='' | "16 oz"; vacío si hay un solo tamaño |
+| orden | INTEGER NN =0 | |
+| agotado | INTEGER NN =0 | Agotado temporal (D-06) |
+
+**`opciones_menu`**: catálogo reutilizable de ingredientes, toppings, salsas y adiciones.
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| idOpcion | INTEGER PK | |
+| nombre | TEXT NN | UNIQUE `(idCompania, tipo, nombre COLLATE NOCASE)` |
+| tipo | TEXT NN | `INGREDIENTE`, `TOPPING`, `SALSA`, `ADICION` (CHECK) |
+| sabor | TEXT NN | `DULCE`, `SALADA` (CHECK) |
+| idProducto | INTEGER FK → `productos` (RESTRICT), nullable | Obligatorio para `ADICION` (CHECK). En los otros tipos, opcional: si lo tiene, la opción también se puede cobrar como adición a ese precio (D-12) |
+| activo | INTEGER NN =1 | |
+| agotado | INTEGER NN =0 | Oculta la opción en todos los productos (D-06) |
+| fechaRegistro | TEXT | |
+
+**`grupos_opciones`**: `idGrupoOpciones` PK, `nombre` NN (UNIQUE por compañía), `tipo` NN (`SELECCION`: opciones incluidas sin costo; `ADICIONES`: extras cobrados), `activo` =1, `fechaRegistro`. **`grupos_opciones_items`**: PK `(idGrupoOpciones, idOpcion)`, `orden`. Un grupo `SELECCION` no admite opciones `ADICION`; un grupo `ADICIONES` solo admite opciones con producto (validado en la API).
+
+**`productos_menu_grupos`**: grupos asignados a un producto con la regla general. `idProductoMenuGrupo` PK, `idProductoMenu` NN FK (CASCADE), `idGrupoOpciones` NN FK (RESTRICT), UNIQUE `(idProductoMenu, idGrupoOpciones)`, `orden`, `incluidas` (máximo = incluidas, D-02), `minimo` (0 ≤ mínimo ≤ incluidas), `permiteRepetir`. En grupos `ADICIONES` `incluidas = minimo = 0`.
+
+**`productos_menu_grupo_variantes`**: excepción de la regla por tamaño (D-04). PK `(idProductoMenuGrupo, idVariante)`, `incluidas`, `minimo`. Solo se guarda si difiere de la general.
+
+**`recetas_producto_menu`**: receta base. PK `(idProductoMenu, idOpcion)`, `removible` =1, `orden`. No admite opciones `ADICION`.
 
 ### Ventas
 
@@ -232,7 +294,7 @@ Reportes de análisis (no de caja): `GET /api/reportes/ventas-por-linea`, `GET /
 ## Brechas conocidas
 
 - **Renglones vendidos sin producto**: 49 renglones de ventas importadas de mayo de 2026 tienen `idProducto = 0` y descripciones libres (938.000 COP). No se clasifican al asignar líneas a productos. `backend/scripts/clasificar-renglones-sin-producto.js` los clasifica por palabras clave; los mixtos quedan en "Sin línea" (feature 002).
-- **Toma de pedidos personalizada**: no existen categorías, ingredientes, toppings, salsas, adiciones ni modificadores con precio. Hoy la personalización es texto libre en `productos_vendidos.nota`, y las adiciones con precio se venden como productos aparte.
+- **Toma de pedidos personalizada**: desde la feature 004 existe la configuración del menú (tablas de **Menú**), pero las ventas todavía no guardan lo elegido: la personalización sigue siendo texto libre en `productos_vendidos.nota` hasta la feature 001.
 - `productos.codigoBarras` tiene UNIQUE global, no por compañía.
 - `productos_vendidos` no tiene PK ni FK a `productos`, así que no se puede referenciar una línea de venta individual (por ejemplo, para colgarle modificadores) sin agregar una PK.
 - Los permisos existen en datos pero no se aplican.
@@ -244,3 +306,4 @@ Reportes de análisis (no de caja): `GET /api/reportes/ventas-por-linea`, `GET /
 | 2026-11-22 | — | Documento inicial a partir de la base de producción. |
 | 2026-11-24 | 002-lineas-de-producto | Nueva tabla `lineas_producto`; columnas `productos.idLineaProducto` y `productos_vendidos.idLineaProducto` (snapshot); índices `ix_productos_linea`, `ix_productos_vendidos_linea`. |
 | 2026-11-24 | 003-centros-de-costo-en-compras | Nuevas tablas `centros_costo` y `tipos_gasto`; `productos_comprados` reconstruida con PK `idProductoComprado`, `idCentroCosto` e `idTipoGasto`; `lineas_producto.idCentroCosto`; índices `ix_productos_comprados_compra`, `_centro` y `_tipo`. |
+| 2026-11-28 | 004-configuracion-de-productos-armables | 9 tablas nuevas del menú (`categorias_menu`, `productos_menu`, `variantes_producto_menu`, `opciones_menu`, `grupos_opciones`, `grupos_opciones_items`, `productos_menu_grupos`, `productos_menu_grupo_variantes`, `recetas_producto_menu`) con sus índices. Sin cambios en tablas existentes. `DELETE` de productos enlazados al menú responde 409. |
