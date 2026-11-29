@@ -247,11 +247,22 @@
             <template #item.estadoPago="{ item }">
               <v-chip :color="estadoPagoColor(item.estadoPago)" size="small">{{ item.estadoPago }}</v-chip>
             </template>
+            <template #item.cliente="{ item }">
+              {{ item.cliente }}
+              <v-chip v-if="item.origen === 'GUIADA'" size="x-small" color="primary" variant="tonal" class="ml-1" prepend-icon="mdi-gesture-tap-button">Guiada</v-chip>
+              <span v-if="item.nombreLlamado" class="text-medium-emphasis"> · {{ item.nombreLlamado }}</span>
+            </template>
             <template #item.fecha="{ item }">{{ formatDate(item.fecha) }}</template>
             <template #item.actions="{ item }">
               <v-btn icon="mdi-eye" size="small" variant="text" @click="verDetalle(item)" />
               <v-btn icon="mdi-cash-plus" size="small" variant="text" color="success" :disabled="item.estadoPago === 'PAGADA'" @click="abrirPagoVenta(item)" />
-              <v-btn icon="mdi-pencil" size="small" variant="text" @click="editarVenta(item)" />
+              <v-btn
+                :icon="item.origen === 'GUIADA' ? 'mdi-gesture-tap-button' : 'mdi-pencil'"
+                size="small"
+                variant="text"
+                :title="item.origen === 'GUIADA' ? 'Editar en Tomar pedido' : 'Editar'"
+                @click="editarVenta(item)"
+              />
               <v-btn icon="mdi-cancel" size="small" color="error" variant="text" @click="pedirAnularVenta(item)" />
             </template>
           </v-data-table>
@@ -285,7 +296,8 @@
           <span>Venta {{ detalle?.idVenta }}</span>
           <v-spacer />
           <v-btn icon="mdi-printer" variant="text" :loading="imprimiendoTicket" @click="imprimirTicket" />
-          <v-btn icon="mdi-pencil" variant="text" @click="editarVenta(detalle)" />
+          <v-btn v-if="detalle?.origen === 'GUIADA'" variant="tonal" prepend-icon="mdi-gesture-tap-button" class="mr-1" @click="editarVenta(detalle)">Editar en toma guiada</v-btn>
+          <v-btn v-else icon="mdi-pencil" variant="text" @click="editarVenta(detalle)" />
           <v-btn icon="mdi-close" variant="text" @click="detalleDialog = false" />
         </v-card-title>
         <v-card-text v-if="detalle">
@@ -304,9 +316,24 @@
                 <v-list-item title="Fecha del movimiento" :subtitle="formatDate(detalle.fecha)" />
                 <v-list-item title="Fecha de registro" :subtitle="formatDate(detalle.fechaRegistro)" />
                 <v-list-item title="Estado de pago" :subtitle="detalle.estadoPago" />
+                <v-list-item v-if="detalle.nombreLlamado" title="Nombre de llamado" :subtitle="detalle.nombreLlamado" />
               </v-list>
             </v-col>
           </v-row>
+
+          <!-- Feature 001: productos armados en Tomar pedido, con lo elegido. -->
+          <div v-if="detalle.items?.length" class="mb-4">
+            <div class="text-subtitle-1 font-weight-bold mb-2">Pedido guiado</div>
+            <v-card v-for="item in detalle.items" :key="item.idItemPedido" variant="outlined" class="mb-2 pa-3">
+              <div class="d-flex justify-space-between ga-2">
+                <div class="font-weight-bold">{{ item.cantidad }} × {{ item.nombre }}<span v-if="item.variante"> · {{ item.variante }}</span></div>
+                <div class="font-weight-bold">{{ currency(item.total) }}</div>
+              </div>
+              <div v-if="item.resumen" class="text-body-2 text-medium-emphasis">{{ item.resumen }}</div>
+              <div v-if="item.nota" class="text-body-2"><strong>Nota:</strong> {{ item.nota }}</div>
+            </v-card>
+            <div class="text-caption text-medium-emphasis">Abajo, los renglones con que se registró (tamaño y cada adición).</div>
+          </div>
 
           <v-table density="comfortable">
             <thead>
@@ -445,6 +472,9 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { api } from '../api.js';
 import { currentDateTimeInput, formatLocalDateTime, inputToSql, sqlToInput } from '../dates.js';
 import { session } from '../session.js';
+import { useRouter } from 'vue-router';
+
+const router = useRouter();
 
 const fechaMovimientoStorageKey = 'dela-pos.ventas.fechaMovimiento';
 const limiteHistorialStorageKey = 'dela-pos.ventas.limiteHistorial';
@@ -769,6 +799,12 @@ async function imprimirTicket() {
 }
 
 async function editarVenta(venta) {
+  // Feature 001 (D-08): las ventas guiadas se editan en Tomar pedido para conservar su detalle.
+  if (venta.origen === 'GUIADA') {
+    detalleDialog.value = false;
+    router.push({ path: '/toma-pedido', query: { venta: venta.idVenta } });
+    return;
+  }
   try {
     const ventaCompleta = venta.productos ? venta : await api.get(`/ventas/contado/${venta.idVenta}`);
     ventaEditando.value = ventaCompleta;

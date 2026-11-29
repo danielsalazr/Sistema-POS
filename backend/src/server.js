@@ -1527,8 +1527,8 @@ app.post('/api/pedidos-guiados', (req, res) => {
   const resultado = db.transaction(() => {
     const idCliente = clienteDelPedido(idCompania, req.body.idCliente);
     const nombreLlamado = nombreLlamadoValido(req.body.nombreLlamado);
-    // Como en Ventas: la fecha de la venta es solo el dia (00:00:00) y fechaRegistro el momento exacto.
-    const fecha = req.body.fecha ? normalizeDateTimeInput(req.body.fecha) : `${nowSql().slice(0, 10)} 00:00:00`;
+    // Como en Ventas (que envia la fecha y hora actuales): asi cocina ordena los pedidos por hora de llegada.
+    const fecha = normalizeDateTimeInput(req.body.fecha);
     const idVenta = db.prepare(`
       INSERT INTO ventas_contado (idCompania, monto, pago, estadoPago, fecha, fechaRegistro, idCliente, idUsuario, origen, nombreLlamado)
       VALUES (?, 0, 0, 'PENDIENTE', ?, ?, ?, ?, 'GUIADA', ?)
@@ -3077,7 +3077,7 @@ app.get('/api/ventas/contado', (req, res) => {
 
   const ventas = db.prepare(`
     SELECT v.idVenta, v.monto, v.pago, v.estadoPago, (v.monto - v.pago) AS saldo,
-           v.fecha, v.idCliente, v.idUsuario,
+           v.fecha, v.idCliente, v.idUsuario, v.origen, v.nombreLlamado,
            c.nombreCompleto AS cliente, u.nombre AS usuario,
            COUNT(pv.idProducto) AS cantidadProductos
     FROM ventas_contado v

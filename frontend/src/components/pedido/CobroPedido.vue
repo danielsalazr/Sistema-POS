@@ -119,7 +119,10 @@ const puedeRegistrar = computed(() => {
 
 function agregarPago() {
   const faltante = Math.max(total.value - recibido.value, 0);
-  pagos.value.push({ idMedioPago: medios.value[0]?.idMedioPago || null, monto: faltante });
+  // Se propone el primer medio que no este ya en uso (p. ej. Efectivo + Nequi).
+  const usados = new Set(pagos.value.map((pago) => pago.idMedioPago));
+  const medio = medios.value.find((item) => !usados.has(item.idMedioPago)) || medios.value[0];
+  pagos.value.push({ idMedioPago: medio?.idMedioPago || null, monto: faltante });
 }
 
 async function preparar() {
