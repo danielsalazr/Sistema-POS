@@ -8,6 +8,8 @@
       <v-btn color="primary" prepend-icon="mdi-plus" @click="nuevo">Nuevo producto</v-btn>
     </div>
 
+    <v-alert v-if="errorLista" class="mb-3" type="error" density="compact" closable @click:close="errorLista = ''">{{ errorLista }}</v-alert>
+
     <v-card class="data-card" variant="flat" border>
       <v-card-text>
         <v-text-field v-model="q" label="Buscar" prepend-inner-icon="mdi-magnify" hide-details @input="load" />
@@ -92,6 +94,7 @@ const productos = ref([]);
 const lineasTodas = ref([]);
 const filtroLinea = ref('todas');
 const errorForm = ref('');
+const errorLista = ref('');
 const form = reactive(empty());
 
 const lineas = computed(() => lineasTodas.value.filter((linea) => linea.activa));
@@ -187,8 +190,14 @@ async function guardar() {
 }
 
 async function eliminar(item) {
-  await api.delete(`/productos/${item.idProducto}`);
-  await load();
+  errorLista.value = '';
+  try {
+    await api.delete(`/productos/${item.idProducto}`);
+    await load();
+  } catch (err) {
+    // 409 EN_MENU (feature 004): el producto esta enlazado a un tamano o a una opcion del menu.
+    errorLista.value = err.message;
+  }
 }
 
 onMounted(() => Promise.all([load(), cargarLineas()]));
