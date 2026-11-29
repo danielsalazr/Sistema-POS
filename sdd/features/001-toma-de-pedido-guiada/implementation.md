@@ -1,11 +1,11 @@
 ---
 feature: 001-toma-de-pedido-guiada
 fase: implementation
-estado: en-revision     # en-progreso | en-revision | aprobado
+estado: aprobado        # en-progreso | en-revision | aprobado
 plan: ./plan.md         # debe estar aprobado
 rama: feat/001-toma-de-pedido-guiada
 iniciado: 2026-11-28
-terminado:
+terminado: 2026-11-28
 desplegado:             # fecha y commit desplegado en producción
 ---
 
